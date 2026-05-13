@@ -1,0 +1,48 @@
+# Pinned dev environment for the Hypura Intel-Linux port.
+#
+# Pins match findings.md §2 exactly so out-of-the-box builds are
+# reproducible off the author's 21R2S3K400 laptop.
+#
+# Usage:
+#   docker build -f Dockerfile.dev -t hypura-dev .
+#   docker run --rm -it -v "$PWD":/workspace hypura-dev \
+#       bash -lc 'source /opt/intel/oneapi/setvars.sh && \
+#                 cargo build --release --no-default-features --features cpu'
+#
+# Notes:
+# - SYCL builds additionally need Level Zero loader + Intel GPU driver
+#   accessible from inside the container (`--device /dev/dri`); they
+#   are not exercised by this image's smoke build.
+# - The vendored llama.cpp submodule is required; `git clone
+#   --recurse-submodules` before `docker build`.
+
+FROM intel/oneapi-basekit:2025.3.2-0-devel-ubuntu24.04
+
+ARG RUST_TOOLCHAIN=1.95.0
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    MKL_THREADING_LAYER=TBB \
+    CARGO_HOME=/root/.cargo \
+    RUSTUP_HOME=/root/.rustup \
+    PATH=/root/.cargo/bin:$PATH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        curl \
+        git \
+        libclang-dev \
+        libze-dev \
+        intel-level-zero-gpu \
+        intel-opencl-icd \
+        pkg-config \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --default-toolchain ${RUST_TOOLCHAIN} --profile minimal \
+    && rustup component add clippy rustfmt
+
+WORKDIR /workspace
+
+CMD ["bash"]

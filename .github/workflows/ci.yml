@@ -1,0 +1,93 @@
+name: ci
+
+on:
+  push:
+    branches: [main, intel-port]
+  pull_request:
+    branches: [main, intel-port]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  lint:
+    name: lint (fmt + clippy, cpu features)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --no-default-features --features cpu -- -D warnings
+
+  build-cpu:
+    name: build + test (cpu+MKL)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake libclang-dev pkg-config
+
+      - name: Install Intel MKL
+        run: |
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+            | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main' \
+            | sudo tee /etc/apt/sources.list.d/oneAPI.list
+          sudo apt-get update
+          sudo apt-get install -y intel-oneapi-mkl-devel-2025.0
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo build (cpu)
+        run: |
+          source /opt/intel/oneapi/setvars.sh
+          export MKL_THREADING_LAYER=TBB
+          cargo build --release --no-default-features --features cpu
+
+      - name: cargo test (cpu)
+        run: |
+          source /opt/intel/oneapi/setvars.sh
+          export MKL_THREADING_LAYER=TBB
+          cargo test --no-default-features --features cpu --lib
+
+  build-sycl:
+    name: build (sycl) [non-blocking]
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Note
+        run: |
+          echo "SYCL CI requires a runner with Intel Arc/iGPU + Level Zero."
+          echo "Setting up oneAPI DPC++ in a hosted runner is feasible but slow."
+          echo "Wire up a self-hosted runner labelled 'sycl' and gate this job on it."
+          echo "For now this job is a placeholder so the matrix is visible."
+
+  macos-smoke:
+    name: smoke check (macOS / Metal)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check (default features)
+        run: cargo check
