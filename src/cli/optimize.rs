@@ -180,7 +180,10 @@ fn compute_optimal_expert_order(
     order.push(start as u32);
 
     for _ in 1..ne {
-        let current = *order.last().unwrap() as usize;
+        // Loop invariant: `order` is non-empty because line 180 pushed
+        // `start` before the loop began, and we only push (never pop)
+        // inside the loop.
+        let current = *order.last().expect("greedy TSP: order is non-empty") as usize;
         let next = (0..ne)
             .filter(|&e| !visited[e])
             .max_by_key(|&e| counts[current][e])

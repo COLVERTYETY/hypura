@@ -358,7 +358,14 @@ fn try_expert_streaming_assign(
         .iter()
         .filter(|t| !matches!(t.role, TensorRole::MoeFusedExperts))
         .collect();
-    non_experts.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
+    // Use `unwrap_or(Equal)` because NaN scores are theoretically possible
+    // if a tensor has zero size (division in `effective_io_freq`); sort
+    // stability under NaN is preferable to panic on a real model load.
+    non_experts.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     for t in non_experts {
         if t.size_bytes <= gpu_remaining {
@@ -441,7 +448,11 @@ fn try_dense_ffn_streaming_assign(
     let mut gpu_remaining = caps.gpu_bytes;
 
     let mut non_ffn: Vec<&ScoredTensor> = tensors.iter().filter(|t| !is_ffn(&t.role)).collect();
-    non_ffn.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
+    non_ffn.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     for t in non_ffn {
         if t.size_bytes <= gpu_remaining {
@@ -490,7 +501,11 @@ fn greedy_assign(
     }
 
     // Assign non-layer tensors to GPU/RAM first (these are always accessed)
-    non_layer_tensors.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
+    non_layer_tensors.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut gpu_remaining = caps.gpu_bytes;
     let mut unified_remaining = caps.unified_limit;
@@ -573,7 +588,11 @@ fn greedy_assign(
     for (i, &(_, ts)) in layer_list.iter().enumerate() {
         if i < best_cutoff {
             let mut sorted_layer: Vec<&&ScoredTensor> = ts.iter().collect();
-            sorted_layer.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
+            sorted_layer.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
 
             for t in sorted_layer {
                 if t.size_bytes <= gpu_remaining {

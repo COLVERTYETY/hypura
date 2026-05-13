@@ -96,7 +96,13 @@ async fn generate_handler(
     let telemetry = state.telemetry.clone();
 
     tokio::task::spawn_blocking(move || {
-        let mut model = loaded.lock().unwrap();
+        let mut model = match loaded.lock() {
+            Ok(m) => m,
+            Err(poisoned) => {
+                tracing::error!("loaded_model mutex poisoned: {poisoned:?}");
+                return;
+            }
+        };
         let params = GenerateFromLoadedParams {
             prompt: &prompt,
             sampling: &sampling,
@@ -148,7 +154,13 @@ async fn chat_handler(
     let telemetry = state.telemetry.clone();
 
     tokio::task::spawn_blocking(move || {
-        let mut model = loaded.lock().unwrap();
+        let mut model = match loaded.lock() {
+            Ok(m) => m,
+            Err(poisoned) => {
+                tracing::error!("loaded_model mutex poisoned (chat): {poisoned:?}");
+                return;
+            }
+        };
         let params = GenerateFromLoadedParams {
             prompt: &prompt,
             sampling: &sampling,

@@ -801,7 +801,11 @@ pub fn generate_with_nvme_scheduling(
             memory_budget.available as f64 / 1e9,
         );
 
-        *prefetch_state.expert_pool.lock().unwrap() = Some(pool);
+        *prefetch_state
+            .expert_pool
+            .lock()
+            .expect("expert_pool mutex poisoned during expert pool initialisation") =
+            Some(pool);
         let tensor_ptrs = controller.take_tensor_ptrs();
         let state_mut = unsafe {
             &mut *(Arc::as_ptr(&prefetch_state) as *mut PrefetchState)
@@ -840,7 +844,11 @@ pub fn generate_with_nvme_scheduling(
 
         // Prefetch lookahead = (pool_slots / 3) - 1 (reserve current layer)
         let lookahead = ((num_slots / 3).saturating_sub(1)).max(1) as u32;
-        *prefetch_state.expert_pool.lock().unwrap() = Some(pool);
+        *prefetch_state
+            .expert_pool
+            .lock()
+            .expect("expert_pool mutex poisoned during dense-ffn pool initialisation") =
+            Some(pool);
         let tensor_ptrs = controller.take_tensor_ptrs();
         let state_mut = unsafe {
             &mut *(Arc::as_ptr(&prefetch_state) as *mut PrefetchState)
@@ -931,7 +939,7 @@ pub fn generate_with_nvme_scheduling(
         let pool_size = prefetch_state
             .expert_pool
             .lock()
-            .unwrap()
+            .expect("expert_pool mutex poisoned during memory-budget computation")
             .as_ref()
             .map_or(0, |p| p.pool_size as u64);
         let budget = MemoryBudget::compute(
@@ -1089,7 +1097,10 @@ pub fn generate_with_nvme_scheduling(
         // Resident layers are skipped (always ready).
         if dense_ffn_streaming {
             let first_streaming = prefetch_state.resident_ffn_layers.len() as u32;
-            let status = prefetch_state.layer_status.lock().unwrap();
+            let status = prefetch_state
+                .layer_status
+                .lock()
+                .expect("layer_status mutex poisoned during dense-ffn prefetch sweep");
             let mut to_prefetch = Vec::new();
             for layer in first_streaming..(first_streaming + 4).min(num_layers) {
                 if !prefetch_state.dense_ffn_layouts.contains_key(&layer) {
