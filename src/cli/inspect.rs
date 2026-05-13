@@ -57,6 +57,13 @@ fn inspect_gguf(path: &Path, show_tensors: bool) -> anyhow::Result<()> {
     // DenseFfnStreaming as intended.
     match profiler::load_cached_profile()? {
         Some(hardware) if !profiler::is_profile_stale(&hardware) => {
+            // Surface the active cost model so deviations are never silent
+            // in measurement runs.
+            let knob = hypura::config::IntelDeviations::resolve().placement_cost_model;
+            let model = hypura::scheduler::cost_model::select_cost_model(knob, &hardware);
+            println!();
+            println!("  Cost model:  {} (knob: {:?})", model.name(), knob);
+
             if let Ok(plan) = compute_placement_with_context(&gguf, &hardware, 4096) {
                 let summary = summarize_placement(&plan.tier_assignments, &gguf.tensors);
                 println!();
