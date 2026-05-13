@@ -107,6 +107,26 @@ enum Commands {
         /// Path to model file
         model: String,
     },
+    /// Inspect or edit the Intel-port deviation config (~/.hypura/config.toml)
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Print the resolved deviation set with per-layer provenance
+    Show,
+    /// Print the path to the config file
+    Path,
+    /// Set a single key in the config file
+    Set {
+        /// Key name (e.g. `iopool_workers`, `placement_cost_model`)
+        key: String,
+        /// Value to assign
+        value: String,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -120,7 +140,7 @@ fn main() -> anyhow::Result<()> {
     // Intel-port deviation flags. Default = upstream-faithful. Phase 8
     // measurements set HYPURA_PLACEMENT_MODEL / HYPURA_IOPOOL_WORKERS /
     // HYPURA_KV_PINNING to compare upstream vs Intel-specific behavior.
-    let deviations = hypura::config::IntelDeviations::from_env();
+    let deviations = hypura::config::IntelDeviations::resolve();
     if deviations.has_deviations() {
         tracing::warn!("running with Intel-port deviations: {:?}", deviations);
     }
@@ -154,7 +174,29 @@ fn main() -> anyhow::Result<()> {
             seed,
             n_batch,
         ),
-        Commands::Serve { model, host, port, context } => cli::serve::run(&model, &host, port, context),
+        Commands::Serve { model, host, port, context } => {
+            // SYCL+Linux teardown SIGSEGV (findings.md §5.2): LlamaContext/
+            // Model/Backend Drop impls are no-ops under cfg(target_os="linux",
+            // feature="sycl") to dodge a glibc heap-corruption abort. That
+            // workaround leaks the loaded context per request, so a long-
+            // running serve OOMs the box. Refuse `serve` on that combo
+            // structurally until the teardown crash is root-caused.
+            #[cfg(all(target_os = "linux", feature = "sycl"))]
+            {
+                let _ = (model, host, port, context);
+                anyhow::bail!(
+                    "`hypura serve` is disabled on the Linux+SYCL build because a \
+                     known teardown crash workaround (no-op Drop impls) leaks the \
+                     loaded context per request and would OOM under traffic. See \
+                     findings.md §5.2. Use the CPU build (--features cpu) for serve, \
+                     or run one-shot `hypura run` invocations on SYCL."
+                );
+            }
+            #[cfg(not(all(target_os = "linux", feature = "sycl")))]
+            {
+                cli::serve::run(&model, &host, port, context)
+            }
+        },
         Commands::Bench {
             model,
             baseline,
@@ -166,5 +208,10 @@ fn main() -> anyhow::Result<()> {
         Commands::Inspect { model, tensors } => cli::inspect::run(&model, tensors),
         Commands::Iobench { model, read_gb } => cli::iobench::run(&model, read_gb),
         Commands::Optimize { model } => cli::optimize::run(&model),
+        Commands::Config { action } => match action {
+            ConfigAction::Show => cli::config::run_show(),
+            ConfigAction::Path => cli::config::run_path(),
+            ConfigAction::Set { key, value } => cli::config::run_set(&key, &value),
+        },
     }
 }

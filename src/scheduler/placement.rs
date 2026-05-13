@@ -139,7 +139,7 @@ fn compute_tier_capacities(
     // total RAM so the solver behaves as if running on a smaller box.
     // Lets us force expert-streaming on a 32-GB dev box for models that
     // would otherwise be FullResident. None = upstream-faithful.
-    let total_ram = match crate::config::IntelDeviations::from_env().memory_budget_bytes {
+    let total_ram = match crate::config::IntelDeviations::resolve().memory_budget_bytes {
         Some(cap) => {
             let capped = hw.memory.total_bytes.min(cap);
             tracing::info!(

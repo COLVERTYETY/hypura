@@ -216,7 +216,7 @@ pub fn load_model(
     // the findings.md §5.5.1 NVMe saturation point. Intel-port
     // deviation `HYPURA_IOPOOL_WORKERS=<N>` overrides for explicit
     // sweep / comparison runs (see hypura/src/config.rs).
-    let num_io_workers = crate::config::IntelDeviations::from_env()
+    let num_io_workers = crate::config::IntelDeviations::resolve()
         .iopool_workers
         .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
     prefetch_state.start_io_pool(num_io_workers)?;
@@ -851,7 +851,7 @@ pub fn generate_with_nvme_scheduling(
     // Start multi-threaded I/O pool (opens per-worker fd / posix_fadvise).
     // Same upstream-adaptive default + Intel-port override as the
     // start_io_pool call site in `prepare_inference` above.
-    let num_io_workers = crate::config::IntelDeviations::from_env()
+    let num_io_workers = crate::config::IntelDeviations::resolve()
         .iopool_workers
         .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
     prefetch_state.start_io_pool(num_io_workers)?;
