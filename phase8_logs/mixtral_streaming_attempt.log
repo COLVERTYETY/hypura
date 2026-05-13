@@ -1,0 +1,23 @@
+2026-05-13T18:14:21.570925Z  WARN hypura: running with Intel-port deviations: IntelDeviations { placement_cost_model: UpstreamApple, iopool_workers: None, memory_budget_bytes: Some(17179869184), kv_pinning_policy: UpstreamHeuristic }
+2026-05-13T18:14:21.577029Z  INFO hypura::scheduler::placement: HYPURA_MEMORY_BUDGET_GB active: capping placement RAM at 16.0 GB (real 30.8 GB)
+2026-05-13T18:14:21.577175Z  INFO hypura::scheduler::placement: Expert-streaming: 1.0 GB non-expert resident, 20.0 GB expert on NVMe
+2026-05-13T18:14:21.577180Z  INFO hypura::scheduler::placement: Expert-streaming placement: non-expert tensors on GPU/RAM, experts on NVMe
+  NVMe scheduling: ENABLED (96 tensors on SSD)
+
+Hypura: Loading model
+────────────────────────────────────────────────
+  GPU (GPU):  1005.3 MB (32 layers, n_gpu_layers=33)
+  NVMe:         20.0 GB (32 layers)
+  Experience:   FAST — suitable for real-time chat
+Loading model...
+
+2026-05-13T18:14:21.577893Z  INFO hypura::compute::inference: NVMe scheduling: 96 tensors on custom buffer type
+2026-05-13T18:14:33.968175Z  INFO hypura::compute::nvme_backend: MoE expert layouts: 96 fused tensors across 32 layers (8 experts, 2 used/token)
+2026-05-13T18:14:33.968399Z  INFO hypura::compute::inference: NVMe streaming mode: 20.02 GB NVMe spill, est. committed 23.1 GB + 20.0 GB NVMe > 26.8 GB limit
+2026-05-13T18:14:33.968425Z  INFO hypura::compute::inference: Memory budget: 5.3 GB committed (1.1 GPU + 0.5 KV + 0.5 Metal + 3.2 OS), 27.7 GB available
+2026-05-13T18:14:33.968522Z  INFO hypura::compute::nvme_backend: Expert pool: 18 slots × 323.0 MB = 5813.3 MB total
+2026-05-13T18:14:34.514518Z  INFO hypura::compute::nvme_backend: Released loading buffer, pool active
+2026-05-13T18:14:34.514565Z  INFO hypura::compute::inference: Expert-streaming mode: 20.02 GB expert tensors on NVMe, 5813 MB pool (18 slots), 21.9 GB available
+2026-05-13T18:14:34.557617Z  INFO hypura::compute::nvme_backend: I/O pool started: 2 workers
+2026-05-13T18:14:34.557651Z  INFO hypura::compute::inference: Prefetch state: 96 tensors across 32 layers
+2026-05-13T18:14:34.712271Z  INFO hypura::compute::nvme_backend: No co-activation data available for cache warming
