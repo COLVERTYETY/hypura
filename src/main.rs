@@ -98,6 +98,16 @@ enum Commands {
         /// Show individual tensor details
         #[arg(long)]
         tensors: bool,
+        /// Run a KV-capacity feasibility audit. When all three are
+        /// supplied (max_tokens + prompt_tokens + check_context),
+        /// prints whether the configuration fits and remediation
+        /// hints if not. See findings.md §15.7.
+        #[arg(long)]
+        check_max_tokens: Option<u32>,
+        #[arg(long)]
+        check_prompt_tokens: Option<u32>,
+        #[arg(long, default_value = "4096")]
+        check_context: u32,
     },
     /// Low-level NVMe I/O microbenchmark (diagnostic)
     Iobench {
@@ -211,7 +221,19 @@ fn main() -> anyhow::Result<()> {
             prompt_tokens,
             force,
         } => cli::bench::run(&model, baseline, context, max_tokens, prompt.as_deref(), prompt_tokens, force),
-        Commands::Inspect { model, tensors } => cli::inspect::run(&model, tensors),
+        Commands::Inspect {
+            model,
+            tensors,
+            check_max_tokens,
+            check_prompt_tokens,
+            check_context,
+        } => cli::inspect::run(
+            &model,
+            tensors,
+            check_max_tokens,
+            check_prompt_tokens,
+            check_context,
+        ),
         Commands::Iobench { model, read_gb } => cli::iobench::run(&model, read_gb),
         Commands::Optimize { model } => cli::optimize::run(&model),
         Commands::Config { action } => match action {

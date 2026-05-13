@@ -2,11 +2,18 @@ use std::path::Path;
 
 use hypura::model::{gguf::GgufFile, metadata::ModelMetadata, tensor_role::TensorRole};
 use hypura::profiler;
+use hypura::scheduler::kv_capacity::{KvAuditLevel, KvCheck};
 use hypura::scheduler::placement::{compute_placement_with_context, summarize_placement};
 
 use super::fmt_util::{format_bytes, format_params};
 
-pub fn run(model_path: &str, show_tensors: bool) -> anyhow::Result<()> {
+pub fn run(
+    model_path: &str,
+    show_tensors: bool,
+    check_max_tokens: Option<u32>,
+    check_prompt_tokens: Option<u32>,
+    check_context: u32,
+) -> anyhow::Result<()> {
     let path = Path::new(model_path);
     anyhow::ensure!(path.exists(), "Model file not found: {model_path}");
 
@@ -16,13 +23,25 @@ pub fn run(model_path: &str, show_tensors: bool) -> anyhow::Result<()> {
         .unwrap_or("");
 
     match ext {
-        "gguf" => inspect_gguf(path, show_tensors),
+        "gguf" => inspect_gguf(
+            path,
+            show_tensors,
+            check_max_tokens,
+            check_prompt_tokens,
+            check_context,
+        ),
         "safetensors" => anyhow::bail!("Safetensors inspect not yet implemented"),
         _ => anyhow::bail!("Unsupported model format: .{ext}"),
     }
 }
 
-fn inspect_gguf(path: &Path, show_tensors: bool) -> anyhow::Result<()> {
+fn inspect_gguf(
+    path: &Path,
+    show_tensors: bool,
+    check_max_tokens: Option<u32>,
+    check_prompt_tokens: Option<u32>,
+    check_context: u32,
+) -> anyhow::Result<()> {
     let gguf = GgufFile::open(path)?;
     let metadata = ModelMetadata::from_gguf(&gguf)?;
 
@@ -96,6 +115,27 @@ fn inspect_gguf(path: &Path, show_tensors: bool) -> anyhow::Result<()> {
         _ => {
             println!();
             println!("  (no hardware profile cached; run `hypura profile` to see placement plan)");
+        }
+    }
+
+    // KV-capacity audit (§15.7 follow-up). Only emitted when caller
+    // supplies the check inputs; otherwise no signal.
+    if let (Some(max), Some(prompt)) = (check_max_tokens, check_prompt_tokens) {
+        let report = KvCheck::new(check_context, prompt, max).audit();
+        println!();
+        println!(
+            "  KV audit (ctx={check_context}, prompt={prompt}, max={max}):"
+        );
+        let label = match report.level {
+            KvAuditLevel::Ok => "OK",
+            KvAuditLevel::Tight => "TIGHT",
+            KvAuditLevel::Insufficient => "INFEASIBLE",
+        };
+        println!("    [{label}] {}", report.message);
+        if matches!(report.level, KvAuditLevel::Insufficient) {
+            println!(
+                "    `hypura bench` would refuse this configuration without --force."
+            );
         }
     }
 

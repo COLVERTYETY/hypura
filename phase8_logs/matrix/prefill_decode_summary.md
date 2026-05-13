@@ -122,8 +122,14 @@ latencies for long-context.
   A later commit landed actual `prompt_tokens` in the bench JSON for
   future runs.
 - KV-exhaustion cells (`ctx=512 max=512`) fail because prompt + gen
-  exceeds ctx capacity. Placement solver doesn't currently warn; that
-  would be a §15 follow-up.
+  exceeds ctx capacity (256 + 512 + 8 reserve = 776 > 512). As of
+  §15.7 (commit landing this fix), `hypura bench` refuses these
+  configurations up-front with an actionable error and remediation
+  hints; `--force` overrides to capture the runtime failure mode
+  (llama.cpp's `KV cache full` error during decode). The original
+  "silent failure" was actually the sweep script's `grep | tail`
+  hiding the underlying error; the preflight now makes the refusal
+  unmissable before any compute starts.
 - All runs used `intel_uma` cost model + `HYPURA_PRETOUCH=on` (the
   Phase B1 default) so first-token cold-start cost is partially
   mitigated.

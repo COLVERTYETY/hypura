@@ -9,6 +9,7 @@ use hypura::compute::inference::*;
 use hypura::model::gguf::GgufFile;
 use hypura::model::metadata::ModelMetadata;
 use hypura::profiler;
+use hypura::scheduler::kv_capacity::KvCheck;
 use hypura::scheduler::placement::{compute_placement_with_context, summarize_placement};
 use hypura::scheduler::types::StorageTier;
 use hypura::telemetry::metrics::TelemetryEmitter;
@@ -61,6 +62,32 @@ async fn run_async(
         }
         (None, None) => DEFAULT_PROMPT,
     };
+
+    // Preflight KV capacity check (findings.md §15.7 follow-up). If
+    // prompt + max_tokens + reserve > ctx, llama_decode will error
+    // mid-loop and bench's result-path won't run — silent failure
+    // like the Phase C `ctx=512 max=512` cells. Refuse early with a
+    // clear actionable message. `--force` overrides (mirrors the
+    // existing baseline_safe pattern below).
+    let estimated_prompt_tokens = prompt_tokens.unwrap_or_else(|| {
+        // ~4 chars per BPE token; round up 20% to bias toward false-
+        // positive refusal rather than false-negative silent failure.
+        let raw = prompt_text.chars().count() as f64 / 4.0;
+        (raw * 1.2).ceil() as u32
+    });
+    let kv_check = KvCheck::new(context, estimated_prompt_tokens, max_tokens);
+    match kv_check.validate() {
+        Ok(()) => {}
+        Err(e) if force => {
+            tracing::warn!("--force overriding KV capacity check: {e}");
+        }
+        Err(e) => {
+            anyhow::bail!(
+                "{e}\n\nPass --force to attempt anyway (will fail inside llama_decode \
+                 mid-generation, silently from bench's perspective)."
+            );
+        }
+    }
 
     // Load hardware profile
     let hardware = match profiler::load_cached_profile()? {
