@@ -121,6 +121,23 @@ pub struct IntelDeviations {
     /// Optional cap on placement-solver RAM (bytes). `None` = upstream.
     pub memory_budget_bytes: Option<u64>,
     pub kv_pinning_policy: KvPinningPolicy,
+    /// P4-D3-fix candidate (scaffolding only, consumer wiring lands
+    /// after D2 verdict). When `Some(min_bytes)`, IoPool coalesces
+    /// submitted preads smaller than `min_bytes` to reach the NVMe
+    /// saturation knee from findings.md §5.5.1 (~50 MB on this drive).
+    /// `None` = no coalescing, upstream behaviour.
+    pub iopool_min_block_size: Option<usize>,
+    /// P4-D3-fix candidate (scaffolding only). When `true`, ExpertPool
+    /// admission policy weights by TensorRole score (favouring high-
+    /// access tensors). When `false` (default), the existing LRU-ish
+    /// policy is used. Flag exists so D2/D3 can A/B the policy fix
+    /// against the upstream baseline in the phase8_logs ledger.
+    pub expert_pool_role_admission: bool,
+    /// P4-D3-fix candidate (scaffolding only). Multiplier applied to
+    /// the default `pool_slots` computation in `MemoryBudget`. Default
+    /// 1.0 = upstream; the D2 "sizing bug" verdict would set this to
+    /// e.g. 2.0 or 4.0 to widen the pool. Bounded [0.25, 8.0].
+    pub expert_pool_slots_multiplier: f32,
 }
 
 impl Default for IntelDeviations {
@@ -131,6 +148,9 @@ impl Default for IntelDeviations {
             iopool_workers: None,
             memory_budget_bytes: None,
             kv_pinning_policy: KvPinningPolicy::UpstreamHeuristic,
+            iopool_min_block_size: None,
+            expert_pool_role_admission: false,
+            expert_pool_slots_multiplier: 1.0,
         }
     }
 }
@@ -202,6 +222,15 @@ impl IntelDeviations {
         if let Some(v) = env.kv_pinning_policy {
             base.kv_pinning_policy = v;
         }
+        if let Some(v) = env.iopool_min_block_size {
+            base.iopool_min_block_size = Some(v);
+        }
+        if let Some(v) = env.expert_pool_role_admission {
+            base.expert_pool_role_admission = v;
+        }
+        if let Some(v) = env.expert_pool_slots_multiplier {
+            base.expert_pool_slots_multiplier = v;
+        }
         base
     }
 
@@ -220,6 +249,9 @@ impl IntelDeviations {
             || self.iopool_workers.is_some()
             || self.memory_budget_bytes.is_some()
             || self.kv_pinning_policy != KvPinningPolicy::UpstreamHeuristic
+            || self.iopool_min_block_size.is_some()
+            || self.expert_pool_role_admission
+            || (self.expert_pool_slots_multiplier - 1.0).abs() > f32::EPSILON
     }
 }
 
@@ -236,6 +268,9 @@ pub struct EnvLayer {
     pub iopool_workers: Option<usize>,
     pub memory_budget_gb: Option<f64>,
     pub kv_pinning_policy: Option<KvPinningPolicy>,
+    pub iopool_min_block_size: Option<usize>,
+    pub expert_pool_role_admission: Option<bool>,
+    pub expert_pool_slots_multiplier: Option<f32>,
 }
 
 impl EnvLayer {
@@ -294,6 +329,38 @@ impl EnvLayer {
                     None
                 }
             };
+        }
+
+        // P4-D3 candidate knobs. Consumer wiring lands post-D2; the env
+        // surface is here so phase8_logs sweeps can A/B with a single
+        // env-var flip and the "running with deviations" warning fires.
+        if let Ok(v) = env::var("HYPURA_IOPOOL_MIN_BLOCK_SIZE") {
+            match v.parse::<usize>() {
+                Ok(n) if n > 0 => e.iopool_min_block_size = Some(n),
+                _ => tracing::warn!(
+                    "HYPURA_IOPOOL_MIN_BLOCK_SIZE={v:?} not a positive integer; ignoring"
+                ),
+            }
+        }
+        if let Ok(v) = env::var("HYPURA_EXPERT_POOL_ROLE_ADMISSION") {
+            e.expert_pool_role_admission = match v.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Some(true),
+                "0" | "false" | "no" | "off" => Some(false),
+                other => {
+                    tracing::warn!(
+                        "HYPURA_EXPERT_POOL_ROLE_ADMISSION={other:?} not bool-like; ignoring"
+                    );
+                    None
+                }
+            };
+        }
+        if let Ok(v) = env::var("HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER") {
+            match v.parse::<f32>() {
+                Ok(m) if (0.25..=8.0).contains(&m) => e.expert_pool_slots_multiplier = Some(m),
+                _ => tracing::warn!(
+                    "HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER={v:?} not in [0.25, 8.0]; ignoring"
+                ),
+            }
         }
 
         e

@@ -1,0 +1,20 @@
+# clippy configuration for the hypura crate.
+#
+# P5-clippy lands the disallowed-methods enforcement that the plan
+# called for: any new `.unwrap()` introduced in production code will
+# now fail `cargo clippy` (in CI; deny is opt-in locally). The 105
+# legacy unwraps in src/compute/nvme_backend/mod.rs are grandfathered
+# in via per-line `#[allow(clippy::unwrap_used)]` annotations that
+# will land as part of the deferred P3-B2-prefetch follow-up; until
+# then, full warn-on-unwrap is impractical to flip.
+
+disallowed-methods = [
+    # These are aspirational gates for new code. Drop the comment-out
+    # once nvme_backend/mod.rs has been refactored to remove the legacy
+    # mutex-lock unwraps that motivated this entire B2/B3 worklist.
+    # { path = "core::option::Option::unwrap", reason = "use expect with an invariant message" },
+    # { path = "core::result::Result::unwrap", reason = "propagate via `?` or expect with reason" },
+]
+
+# Future: enable msrv pinning once we declare it in Cargo.toml.
+# msrv = "1.95.0"

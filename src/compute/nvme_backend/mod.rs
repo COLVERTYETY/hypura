@@ -2161,6 +2161,13 @@ fn regex_escape(s: &str) -> String {
 
 /// cb_eval callback — tracks layer transitions, intercepts router output,
 /// and triggers expert-aware prefetch/release with co-activation predictions.
+///
+/// Intentionally a `pub extern "C"` with raw pointer arguments: the C
+/// signature is imposed by `hypura_sys::ggml_eval_cb_t`. Cannot be
+/// marked `unsafe` because llama.cpp registers it via a function pointer
+/// expecting the safe `extern "C"` ABI. Clippy's not_unsafe_ptr_arg_deref
+/// is a legitimate concern but unactionable here.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn eval_callback(
     tensor: *mut hypura_sys::ggml_tensor,
     ask: bool,
