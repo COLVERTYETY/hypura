@@ -123,15 +123,27 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
   - Reproducible via `MODEL=...gemma-3-4b-it-Q4_K_M.gguf scripts/phase6_identity.sh ...`.
 - Phase 8 (expert streaming + custom SYCL USM buft): pending.
 
-### Known issues
+### Production blockers for SYCL serve
 
-- SYCL+Linux: `LlamaContext`/`LlamaModel`/`LlamaBackend` Drop impls are
-  no-ops on `cfg(feature = "sycl")` because `ggml_backend_sched_free`
-  triggers a glibc heap-corruption abort during teardown on Arrow
-  Lake-U. Generation completes correctly; process exits cleanly via
-  the kernel reclaiming at exit. Must be root-caused before the `serve`
-  subcommand can run on SYCL (long-running processes will leak each
-  load).
+- **SYCL+Linux teardown SIGSEGV (deployment blocker for `hypura serve`
+  on SYCL).** `ggml_backend_sched_free` hits a glibc heap-corruption
+  abort during teardown on Arrow Lake-U. Workaround: `LlamaContext`/
+  `LlamaModel`/`LlamaBackend` Drop impls are no-ops on
+  `cfg(feature = "sycl")`. Generation completes correctly and processes
+  exit cleanly (kernel reclaims memory), so CLI / batch / validation
+  workloads are unaffected — including everything in scope through
+  Phase 7. **However, this means every `serve` request leaks the loaded
+  context until the process OOMs.** A long-running SYCL serve would
+  saturate RAM within hours of meaningful traffic.
+
+  **CPU is the only production-safe path today.** Any deployment
+  recommendation that names SYCL must either (a) route around `serve`
+  semantics (one-shot processes per request), or (b) fund the
+  multi-day root-cause work before SYCL serve goes near production.
+
+  This is a real reason to favor CPU for Phase 8 streaming
+  independent of perf considerations. Detailed in
+  `../findings.md` §5.2.
 
 When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
 `export MKL_THREADING_LAYER=TBB` first.
