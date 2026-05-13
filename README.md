@@ -59,13 +59,27 @@ Pool buffer size, prefetch depth, and memory budgets are computed automatically 
 
 ## Performance
 
-All benchmarks on **M1 Max, 32 GB unified memory, ~5.1 GB/s NVMe sequential read**.
+### Apple Silicon (M1 Max, 32 GB unified, 5.1 GB/s NVMe sequential)
 
 | Model | Size | GPU | NVMe | Mode | Hypura | llama.cpp | Notes |
 |---|---|---|---|---|---|---|---|
 | Qwen 2.5 14B Q4_K_M | 8.4 GB | 8.4 GB | — | full-resident | **21 tok/s** | ~21 tok/s | Fits in GPU; no overhead |
 | Mixtral 8x7B Q5_K_M | 30.9 GB | 1.1 GB | 29.8 GB | expert-streaming | **2.2 tok/s** | **OOM** | All layers on Metal; 99.5% cache hit rate |
 | Llama 3.3 70B Q4_K_M | 39.6 GB | 7.8 GB | 31.8 GB | dense-FFN-streaming | **0.3 tok/s** | **OOM** | All layers on Metal; dynamic 24-slot pool, 7-layer prefetch |
+
+### Intel Arrow Lake-U (Core Ultra 7 265U, 30.8 GB RAM, NVMe ~1.4 GB/s scattered)
+
+Captured 2026-05-13 with `HYPURA_PLACEMENT_MODEL=intel_uma`,
+`HYPURA_MEMORY_BUDGET_GB=16`, default warming-off. All ledger
+entries in [`phase8_logs/matrix/`](phase8_logs/matrix/).
+
+| Model | Size | Mode | tok/s | Pool hit rate | Notes |
+|---|---|---|---|---|---|
+| Gemma 3 1B Q4 | 0.8 GB | FullResident | **35.8** | — | All on CPU |
+| Granite 3.0 1B A400M (32 experts) | 0.8 GB | FullResident | **101.6** | — | Sparse activation lets it fit easily |
+| Gemma 3 4B Q4 | 2.4 GB | FullResident | **14.3** | — | All on CPU |
+| Gemma 4 26B-A4B Q4 (b=16 GB) | 15.8 GB | SparseMoeMmap | **8.4** | — | 6% activation rate; mmap + OS page cache |
+| Mixtral 8x7B Q3 (b=16 GB) | 21.0 GB | ExpertStreaming | **3.58 ±0.05** | 99.6% | 3-run σ; warmup token ~2 s, sustained ~280 ms |
 
 **Key takeaway:** For models that fit in memory, Hypura adds zero overhead. For models that don't fit, Hypura is the difference between "runs" and "crashes." Expert-streaming on Mixtral achieves usable interactive speeds by keeping only non-expert tensors on GPU and exploiting MoE sparsity (only 2/8 experts fire per token). Dense FFN-streaming extends this to non-MoE models like Llama 70B. Pool sizes and prefetch depth scale automatically with available memory.
 
