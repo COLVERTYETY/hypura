@@ -121,6 +121,44 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
   - Same FP-noise/independent-cmake-build root cause as Phase 6 CPU
     divergence; v0.4 §10 logit-equivalence-within-noise applies.
   - Reproducible via `MODEL=...gemma-3-4b-it-Q4_K_M.gguf scripts/phase6_identity.sh ...`.
+- Phase 8 (expert-streaming workload exercise): done.
+  - **Gemma 4 26B-A4B on hypura CPU: 8.4 tok/s sustained over
+    1K-token run, 25% faster than stock `llama-bench` (6.70).**
+    Self-consistent, no crashes, production-ready on the 16-GB-class
+    laptop deployment target via `HYPURA_MEMORY_BUDGET_GB=16`.
+    Mode: `SparseMoeMmap` (sparse 6% activation fits any reasonable
+    budget; placement solver bypasses the custom expert pool).
+  - Mixtral 8x7B Q3 with same budget cap routes to `ExpertStreaming`
+    and thrashes pathologically (sub-token-per-30-min): pool covers
+    29% of weights, IoPool gets 8 MB/s effective vs 5.2 GB/s NVMe
+    peak. Substrate works mechanically (no deadlock, no crash); two
+    binding constraints identified (pool sizing + IoPool throughput
+    utilisation) for the branchpredictorMoE follow-up to target.
+  - Hypura SYCL on Gemma 4 produces garbage output at high `ngl` —
+    upstream llama.cpp bug, reproduces on stock SYCL with the same
+    libggml-sycl.so. SYCL Phase 8 time-box fired; USM custom-buft
+    port not entered. Three known upstream SYCL bugs on Arrow Lake-U
+    now documented (mmvq assert, NaN PPL, garbage at high ngl).
+  - Two `IntelDeviations` env knobs landed: `HYPURA_IOPOOL_WORKERS`
+    and `HYPURA_MEMORY_BUDGET_GB`. Both upstream-faithful by default.
+  - Full writeup in `../findings.md` §12 and `INTEL_PORT_BASELINE.md`
+    Phase 8 section. Raw logs in `phase8_logs/`.
+
+### Substrate handoff to follow-up
+
+The substrate is complete. Phase 8 surfaced exactly the kind of
+research questions the substrate-done framing predicted: a
+production-shippable result for sparse MoE on CPU, plus
+clearly-bounded substrate gaps (pool sizing, IoPool utilisation,
+upstream SYCL kernel bugs) for the branchpredictorMoE follow-up
+project to target. Any future agent picking this up should:
+
+- Start from `findings.md` for the narrative.
+- Use `IntelDeviations` env knobs as the contract for every measured
+  deviation (every perf change ships behind a flag with upstream as
+  default; every measurement reports both numbers).
+- Treat `phase8_logs/` as the substrate-vs-follow-up dividing line:
+  everything left to do is research, not port.
 
 ### Substrate complete, Phase 8 is workload-exercise (not MVP-completion)
 

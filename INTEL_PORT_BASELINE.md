@@ -367,6 +367,100 @@ SYCL allocation.
 - Greedy output matches stock llama.cpp CPU byte-for-byte on the test
   prompt: yes.
 
+## Phase 8 — expert-streaming workload exercise (roadmap v0.4 §12)
+
+Setup deviations introduced (env-var-gated, upstream-faithful by default):
+
+- `HYPURA_IOPOOL_WORKERS=<N>` — override IoPool worker count.
+- `HYPURA_MEMORY_BUDGET_GB=<float>` — cap placement-solver RAM to
+  simulate smaller-RAM deployment.
+
+### Phase 8a — Mixtral 8x7B Q3_K_M on hypura CPU (`HYPURA_MEMORY_BUDGET_GB=16`)
+
+| Metric | Value |
+|---|---|
+| Mode | `InferenceMode::ExpertStreaming` |
+| Pool size | 18 slots × 323 MB = 5.8 GB (~29% of 20 GB experts) |
+| IoPool workers | 2 (upstream-adaptive on 4 P-cores) |
+| First-token TTFT | not emitted in 46 min wall-clock; killed |
+| Effective NVMe throughput observed | 8 MB/s (0.16% of measured 5.2 GB/s peak) |
+| Crashes / deadlocks | none — `read_bytes` grew monotonically |
+
+Detail in `phase8_logs/mixtral_streaming_attempt.log` and `phase8_logs/README.md`.
+
+Substrate-level bottlenecks identified: pool sizing and IoPool throughput
+utilisation. Both predate the planned branchpredictorMoE follow-up work
+and would benefit from substrate engineering before research can layer
+intelligence on top.
+
+### Phase 8b — Gemma 4 26B-A4B Q4_K_M load test
+
+Loads cleanly under pinned llama.cpp `66c4f9ded`. Architecture
+recognised as `gemma4`. Stock baseline:
+
+| Backend | Measurement | tok/s |
+|---|---|---|
+| CPU+MKL `llama-bench` | pp256 | 23.93 ± 0.02 |
+| CPU+MKL `llama-bench` | tg256 | **6.70 ± 0.11** |
+| SYCL `llama-bench` ngl=0 | pp4 / tg4 | 10.82 / 6.73 |
+| SYCL `llama-bench` ngl=8 | pp4 / tg4 | 8.72 / 5.82 |
+| SYCL `llama-bench` ngl=31 | pp4 / tg4 | 6.11 / 3.98 (garbage output) |
+
+### Phase 8c — Gemma 4 on hypura CPU (production-relevant result)
+
+Hypura routes Gemma 4 to `InferenceMode::SparseMoeMmap`. 8/128 expert
+activation → 1 GB active working set → fits any budget cap from 6 to
+30 GB. OS page cache handles eviction.
+
+| Run | Decode tok/s | Notes |
+|---|---|---|
+| 32-token greedy, default budget | 10.4 | 1.55× stock |
+| 64-token greedy, budget=16 GB | 9.7 | within noise of default |
+| **1K-token sustained, budget=16 GB** | **8.4 sustained** | **1.25× stock**, no crashes |
+
+Self-consistency: 2 `--temperature 0` runs byte-identical (timestamps
+stripped).
+
+Extended greedy degenerates to repetition after ~100 tokens — standard
+greedy-decode failure at temp=0 with no rep penalty; sampler issue,
+not substrate.
+
+IoPool deviation matrix (`{N=4, N=2}`) non-measurable: SparseMoeMmap
+bypasses IoPool.
+
+Detail in `phase8_logs/gemma4_observations.md`.
+
+### Phase 8d — Gemma 4 on hypura SYCL (time-boxed)
+
+Third upstream llama.cpp SYCL bug surfaced on Arrow Lake-U. Time-box
+fired in under half a day; SYCL USM custom-buft port NOT entered.
+
+Stock `llama-simple -ngl 31` on Gemma 4 produces garbage output. Hypura
+SYCL produces the identical garbage (same `libggml-sycl.so`). The
+high-`ngl` SYCL forward pass on Gemma 4 26B-A4B is mathematically
+broken upstream on this hardware.
+
+Three known upstream SYCL bugs on Arrow Lake-U:
+
+1. Phase 0: `mmvq.cpp:847` assert on GraniteMoE.
+2. FP investigation: NaN logits in `llama-perplexity` on Gemma iSWA.
+3. Phase 8d: garbage output on Gemma 4 at high `ngl`.
+
+Detail in `phase8_logs/gemma4_sycl_attempt.md`.
+
+### Phase 8 production-readiness verdict
+
+| Deployment target | Recommended backend | Achieved tok/s | vs stock |
+|---|---|---|---|
+| Gemma 4 26B-A4B on 16-GB Intel laptop | **hypura CPU+MKL** | **8.4 sustained** | **+25%** |
+| Dense MoE (Mixtral 8x7B) at smaller budgets | substrate-research needed | sub-token/min | — |
+| Any model needing `serve` semantics | CPU only (SYCL teardown) | — | — |
+
+The Gemma-4-on-CPU path is shippable today. Everything else is
+substrate research, with the failure modes well-characterised in this
+section so the branchpredictorMoE follow-up can begin from a known
+baseline.
+
 ## Status vs v0.4 §4 gate
 
 - Stock llama.cpp builds and runs with both backends: yes.
