@@ -1,0 +1,258 @@
+//! Multi-threaded NVMe I/O pool. Extracted from `mod.rs` as part of
+//! P2-C1. The pool is the cleanest sub-system inside the backend
+//! because its only outward reference is to `super::PrefetchState`'s
+//! `trace_enabled` / `trace` / `layer_status` / `layer_notify` fields
+//! — the rest of its behaviour is self-contained.
+//!
+//! The D1 instrumentation (StreamingCounters + in_flight queue-depth
+//! observer) is wired in this module so the next session's P3-B2-iopool
+//! unwrap-triage commit operates on a small, focused file.
+
+use std::ffi::c_void;
+use std::os::unix::io::AsRawFd;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use super::{LayerStatus, PrefetchState, TraceEvent};
+
+/// A single unit of I/O work for the pool workers.
+pub(crate) struct IoPoolTask {
+    /// Regions to pread: (buffer_offset, size, file_offset)
+    pub(crate) regions: Vec<(usize, usize, u64)>,
+    /// Buffer base pointer
+    pub(crate) base: *mut u8,
+    /// Shared completion tracking
+    pub(crate) completion: Arc<IoCompletion>,
+}
+
+// SAFETY: base pointer is a stable posix_memalign allocation shared via IoPool protocol.
+// Workers write to non-overlapping regions guaranteed by LoadUnit decomposition.
+unsafe impl Send for IoPoolTask {}
+
+/// Tracks completion of a multi-unit layer load.
+pub(crate) struct IoCompletion {
+    /// Number of remaining tasks. When 0, all tasks are complete.
+    pub(crate) remaining: AtomicUsize,
+    /// Which layer this load is for.
+    pub(crate) layer_idx: u32,
+    /// Whether to update LayerStatus::Loaded on completion.
+    pub(crate) update_status: bool,
+}
+
+/// Multi-threaded I/O pool for NVMe reads. Manages worker threads,
+/// each with its own F_NOCACHE fd to the model file.
+pub struct IoPool {
+    /// Channel for submitting tasks (None when pool is stopping).
+    pub(crate) tx: Option<std::sync::mpsc::Sender<IoPoolTask>>,
+    /// Worker thread handles.
+    handles: Vec<std::thread::JoinHandle<()>>,
+    /// Per-worker file descriptors (for cleanup).
+    worker_fds: Vec<i32>,
+    /// Throughput tracking: total bytes loaded by all workers.
+    pub bytes_loaded: Arc<AtomicU64>,
+    /// Throughput tracking: total load time in nanoseconds.
+    pub load_time_ns: Arc<AtomicU64>,
+    /// Diagnostic counters (D1). Populated per-pread by every worker;
+    /// snapshotted by the bench harness for `phase8_logs/*.json`. Lives
+    /// alongside `bytes_loaded` / `load_time_ns` because it captures the
+    /// finer-grained signal the §12 binding-constraints diagnosis needs:
+    /// per-pread latency, queue depth, and per-tier aggregation.
+    pub counters: Arc<crate::telemetry::metrics::StreamingCounters>,
+    /// In-flight submission counter. Workers read this for queue-depth
+    /// observation in `StreamingCounters::record_pread`. Lossy snapshot
+    /// (not a true queue length — that's an mpsc receiver internal) but
+    /// good enough to separate "wrong block size" from "wrong parallelism".
+    pub in_flight: Arc<AtomicU64>,
+}
+
+impl IoPool {
+    pub(crate) fn new(
+        model_path: &Path,
+        num_workers: usize,
+        state: Arc<PrefetchState>,
+    ) -> anyhow::Result<Self> {
+        let (tx, rx) = std::sync::mpsc::channel::<IoPoolTask>();
+        let rx = Arc::new(Mutex::new(rx));
+
+        let bytes_loaded = Arc::new(AtomicU64::new(0));
+        let load_time_ns = Arc::new(AtomicU64::new(0));
+        let counters = crate::telemetry::metrics::StreamingCounters::new();
+        let in_flight = Arc::new(AtomicU64::new(0));
+
+        let mut worker_fds = Vec::with_capacity(num_workers);
+        let mut handles = Vec::with_capacity(num_workers);
+
+        for i in 0..num_workers {
+            let file = std::fs::File::open(model_path)?;
+            let fd = file.as_raw_fd();
+            unsafe {
+                // F_NOCACHE on macOS; posix_fadvise(DONTNEED) on Linux.
+                #[cfg(target_os = "macos")]
+                {
+                    libc::fcntl(fd, libc::F_NOCACHE, 1);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+                }
+            }
+            std::mem::forget(file);
+            worker_fds.push(fd);
+
+            let rx = rx.clone();
+            let state = state.clone();
+            let bytes_loaded = bytes_loaded.clone();
+            let load_time_ns = load_time_ns.clone();
+            let counters = counters.clone();
+            let in_flight = in_flight.clone();
+
+            let handle = std::thread::Builder::new()
+                .name(format!("hypura-io-{i}"))
+                .spawn(move || {
+                    io_worker(fd, rx, state, bytes_loaded, load_time_ns, counters, in_flight)
+                })
+                .expect("failed to spawn I/O worker");
+            handles.push(handle);
+        }
+
+        tracing::info!("I/O pool started: {} workers", num_workers);
+
+        Ok(Self {
+            tx: Some(tx),
+            handles,
+            worker_fds,
+            bytes_loaded,
+            load_time_ns,
+            counters,
+            in_flight,
+        })
+    }
+
+    pub fn num_workers(&self) -> usize {
+        self.worker_fds.len()
+    }
+
+    /// Submit a task. Bumps `in_flight` *before* sending so the
+    /// worker-side dequeue can observe an accurate queue depth (the
+    /// counter is decremented after pread completion in `io_worker`).
+    /// Returns false if the channel is closed (pool stopping).
+    pub(crate) fn submit(&self, task: IoPoolTask) -> bool {
+        let Some(ref tx) = self.tx else { return false };
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        match tx.send(task) {
+            Ok(()) => true,
+            Err(_) => {
+                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                false
+            }
+        }
+    }
+
+    /// Measured throughput in bytes per second.
+    pub fn throughput_bps(&self) -> f64 {
+        let bytes = self.bytes_loaded.load(Ordering::Relaxed) as f64;
+        let ns = self.load_time_ns.load(Ordering::Relaxed) as f64;
+        if ns > 0.0 {
+            bytes / (ns / 1e9)
+        } else {
+            0.0
+        }
+    }
+}
+
+impl Drop for IoPool {
+    fn drop(&mut self) {
+        // Close channel to signal workers to exit
+        self.tx.take();
+
+        // Wait for workers to finish
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
+
+        // Close per-worker fds
+        for fd in &self.worker_fds {
+            unsafe {
+                libc::close(*fd);
+            }
+        }
+    }
+}
+
+/// I/O worker thread: pulls tasks from shared channel, executes pread.
+fn io_worker(
+    fd: i32,
+    rx: Arc<Mutex<std::sync::mpsc::Receiver<IoPoolTask>>>,
+    state: Arc<PrefetchState>,
+    bytes_loaded: Arc<AtomicU64>,
+    load_time_ns: Arc<AtomicU64>,
+    counters: Arc<crate::telemetry::metrics::StreamingCounters>,
+    in_flight: Arc<AtomicU64>,
+) {
+    loop {
+        let task = {
+            let rx = rx.lock().unwrap();
+            match rx.recv() {
+                Ok(task) => task,
+                Err(_) => return, // Channel closed
+            }
+        };
+
+        let queue_depth = in_flight.load(Ordering::Relaxed) as u32;
+
+        let start = Instant::now();
+        let mut total = 0u64;
+
+        for &(offset, size, file_offset) in &task.regions {
+            pread_region(fd, task.base, offset, size, file_offset);
+            total += size as u64;
+        }
+
+        let elapsed_ns = start.elapsed().as_nanos() as u64;
+        let latency_us = elapsed_ns / 1_000;
+        bytes_loaded.fetch_add(total, Ordering::Relaxed);
+        load_time_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
+        counters.record_pread(total, latency_us, queue_depth);
+        in_flight.fetch_sub(1, Ordering::AcqRel);
+
+        // Decrement completion counter
+        let prev = task.completion.remaining.fetch_sub(1, Ordering::AcqRel);
+        if prev == 1 {
+            if state.trace_enabled.load(Ordering::Relaxed) {
+                state.trace.record(TraceEvent::LoadComplete {
+                    layer: task.completion.layer_idx,
+                    bytes: total,
+                    io_ms: elapsed_ns as f64 / 1e6,
+                });
+            }
+            if task.completion.update_status {
+                // Last task for this layer — mark complete
+                let mut status = state.layer_status.lock().unwrap();
+                status.insert(task.completion.layer_idx, LayerStatus::Loaded);
+                state.layer_notify.notify_all();
+            }
+        }
+    }
+}
+
+/// Perform pread I/O for a single region. Standalone function used by IoPool workers.
+fn pread_region(fd: i32, base: *mut u8, offset: usize, size: usize, file_offset: u64) {
+    let dst = unsafe { base.add(offset) };
+    let mut read = 0usize;
+    while read < size {
+        let n = unsafe {
+            libc::pread(
+                fd,
+                dst.add(read) as *mut c_void,
+                size - read,
+                (file_offset + read as u64) as libc::off_t,
+            )
+        };
+        if n <= 0 {
+            break;
+        }
+        read += n as usize;
+    }
+}
