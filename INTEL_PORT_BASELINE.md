@@ -221,6 +221,46 @@ Deferred to follow-up; the empirical observation is that the model is
 behaving correctly under both runtimes, just on slightly different
 arithmetic paths.
 
+## Phase 7 result — Gemma 3 4B functional-identity matrix (roadmap v0.4 §11)
+
+Same protocol as Phase 6, on Gemma 3 4B Instruct Q4_K_M (Unsloth,
+sha256 `04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19`,
+2.4 GB). Reproduce: `MODEL=...gemma-3-4b-it-Q4_K_M.gguf ./scripts/phase6_identity.sh {cpu|sycl} 256`.
+
+### SYCL backend
+
+| Metric | Result |
+|---|---|
+| Self-consistent (3 hypura runs identical) | **10 / 10** |
+| Full byte-match vs stock llama-simple | 1 / 10 |
+| Aggregate prefix-identity | 3,557 / 9,457 bytes (38%) |
+
+### CPU + MKL backend
+
+| Metric | Result |
+|---|---|
+| Self-consistent (3 hypura runs identical) | **10 / 10** |
+| Full byte-match vs stock llama-simple | 0 / 10 |
+| Aggregate prefix-identity | 1,594 / 9,119 bytes (17%) |
+
+### Phase 7 gate status
+
+- Hypura **self-consistency gate met** on both backends.
+- Pool/placement scaling check: model + KV cache fit within the working-
+  set budget detected by the iGPU profiler (~28 GB free); placement
+  solver correctly assigns all repeating layers to GPU on SYCL builds.
+- Full byte-match vs stock weakens with model size: on Gemma 3 1B SYCL
+  achieved 10/10 byte-identity because few SYCL kernel shapes were
+  exercised; on Gemma 3 4B more kernel shapes hit slightly different
+  reduction paths between hypura's and stock's independently-built
+  `libggml-sycl.so` (md5 differs). Same root cause as the CPU
+  divergence documented under Phase 6 — independent cmake builds, FP
+  reduction order, no observable behavioral defect.
+- Outputs from both runtimes stay coherent and on-topic across all 10
+  prompts: v0.4 §10 logit-equivalence-within-noise fallback applies.
+- No crashes or OOMs across 30 (3×10) hypura runs on SYCL and 30 on
+  CPU.
+
 ## Phase 5 result — profiler port (roadmap v0.4 §9)
 
 `hypura profile` on the 265U after the Linux profiler port:

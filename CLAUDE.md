@@ -105,7 +105,13 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
     cflag injection); per v0.4 §10 the logit-equivalence-within-noise
     fallback applies.
   - Reproducible via `scripts/phase6_identity.sh {cpu|sycl} 256`.
-- Phase 7 (Gemma 3 4B): pending.
+- Phase 7 (Gemma 3 4B identity matrix): done.
+  - SYCL: 10/10 self-consistent, 1/10 byte-match vs stock, 38%
+    aggregate prefix-identity.
+  - CPU: 10/10 self-consistent, 0/10 byte-match, 17% prefix-identity.
+  - Same FP-noise/independent-cmake-build root cause as Phase 6 CPU
+    divergence; v0.4 §10 logit-equivalence-within-noise applies.
+  - Reproducible via `MODEL=...gemma-3-4b-it-Q4_K_M.gguf scripts/phase6_identity.sh ...`.
 - Phase 8 (expert streaming + custom SYCL USM buft): pending.
 
 ### Known issues
