@@ -1,0 +1,35 @@
+{
+  "timestamp": "2026-05-13T20:41:23.491630505+00:00",
+  "model": {
+    "name": "gemma-3-1b-it-Q4_K_M",
+    "architecture": "gemma3",
+    "params": "999.9M",
+    "quant": "Q5_0",
+    "size_gb": 0.7446157932281494
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 0.7446157932281494,
+    "ram_gb": 0.0,
+    "nvme_gb": 0.0
+  },
+  "config": {
+    "context": 512,
+    "max_tokens": 8,
+    "prompt": "Write a short paragraph about artificial intelligence.",
+    "n_gpu_layers": 27
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 128.16848,
+    "tok_per_sec": 35.29151479404419,
+    "tokens_generated": 8,
+    "wall_time_ms": 975.898929
+  },
+  "speedup": null
+}

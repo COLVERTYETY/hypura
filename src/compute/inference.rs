@@ -1130,6 +1130,21 @@ pub fn generate_with_nvme_scheduling(
     // dropped, snapshot() returns None.
     let streaming_snapshot = prefetch_state.streaming_summary();
 
+    // Emergency snapshot to phase8_logs/_emergency_streaming.json so the
+    // counters survive teardown crashes (e.g. the §5.2-style segfault
+    // we hit on Mixtral ExpertStreaming in P2-D2). Write happens before
+    // the C++ destructor cascade; bench.rs writes the full ledger entry
+    // if we make it back, but if not, this preserves the diagnosis data.
+    if let Some(ref s) = streaming_snapshot {
+        if let Ok(json) = serde_json::to_string_pretty(s) {
+            let _ = std::fs::create_dir_all("phase8_logs");
+            let _ = std::fs::write("phase8_logs/_emergency_streaming.json", &json);
+            tracing::info!(
+                "emergency streaming snapshot written: phase8_logs/_emergency_streaming.json"
+            );
+        }
+    }
+
     // Stop I/O pool and clean up
     prefetch_state.stop_io_pool();
 
