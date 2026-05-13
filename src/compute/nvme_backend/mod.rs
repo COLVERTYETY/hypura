@@ -1298,9 +1298,16 @@ impl PrefetchState {
             return;
         }
 
-        // Per the regression above, cap at 1 expert per layer instead
-        // of `num_experts_used` (e.g. 2 for Mixtral). Re-evaluate after
-        // confidence-thresholded warming lands as a follow-up.
+        // F1 (smart warming policy): only warm experts whose
+        // single-expert frequency dominates their layer (>= 50% of
+        // observations). On Mixtral this typically prefetches 0
+        // experts because selection is near-uniform; on models with
+        // strong hot-expert distributions it lights up legitimately.
+        // Bypasses the regression measured in §13.3.2.
+        let confidence_threshold = std::env::var("HYPURA_WARM_CONFIDENCE")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.5);
         let num_to_load: usize = 1.min(self.num_experts_used as usize);
         let mut layers_warmed = 0u32;
         let mut experts_loaded = 0u32;
@@ -1325,10 +1332,18 @@ impl PrefetchState {
                 .collect();
             freq.sort_by(|a, b| b.1.cmp(&a.1));
 
+            let total: u32 = freq.iter().map(|(_, c)| *c).sum();
             let top_experts: Vec<u32> = freq
                 .iter()
                 .take(num_to_load)
-                .filter(|(_, count)| *count > 0)
+                .filter(|(_, count)| {
+                    // Confidence gate: only admit if this expert
+                    // dominates layer-level observations beyond the
+                    // configured threshold.
+                    *count > 0
+                        && total > 0
+                        && (*count as f64 / total as f64) >= confidence_threshold
+                })
                 .map(|(eid, _)| *eid)
                 .collect();
 

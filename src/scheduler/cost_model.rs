@@ -131,27 +131,43 @@ impl TierCostModel for AppleSiliconV1 {
 
 /// Intel Arrow Lake-U / Xe-LPG cost model.
 ///
-/// **Placeholder constants — F2 calibration deferred.** Numbers below
-/// are best-effort ports from `findings.md` §2 / §5.5.1:
+/// **Calibrated 2026-05-13 from `hypura iobench` on the reference
+/// 21R2S3K400 (see findings.md §13.4):**
 ///
-/// - NVMe: 5.2 GB/s O_DIRECT @ N=2 workers, 50 MB block size.
-/// - RAM: LPDDR5X ~26 GB/s measured copy bandwidth (§2).
-/// - iGPU: Xe-LPG 64 EUs, UMA-shared so effective BW competes with CPU.
+/// - Raw sequential pread (4 MB blocks):       1.97 GB/s
+/// - pread + F_NOCACHE (cold):                 1.90 GB/s
+/// - Re-read after MADV_FREE (page-cache hit): 6.40 GB/s
+/// - Multi-threaded F_NOCACHE (4 threads):     2.70 GB/s
+/// - Scattered per-tensor reads (realistic):   1.41 GB/s   ← chosen
+/// - LPDDR5X memcpy bandwidth (profile):      26.10 GB/s
+///
+/// The "scattered per-tensor reads" number is the most representative
+/// of actual streaming workload behaviour, so we use that as the cost
+/// model's `NVME_BW_BYTES_PER_NS`. Earlier placeholder of 5.2 GB/s
+/// was based on a different machine's §5.5.1 sweep and was 3.7× too
+/// optimistic for Arrow Lake-U.
 ///
 /// The OS overhead constant is 1 GiB rather than Apple's 2 GiB because
-/// the Linux + iGPU compositor footprint on the reference 21R2S3K400
-/// is ~1 GB steady-state (§2 lists 22 GB available out of 30.8 GB,
-/// leaving ~8 GB of system services + page cache; the placement solver
-/// already counts page cache separately).
+/// the Linux + iGPU compositor footprint on the reference machine is
+/// ~1 GB steady-state (profile shows 22 GB available out of 30.8 GB
+/// total; the rest is page cache + system services, counted separately
+/// by the placement solver).
 pub struct IntelUmaV1;
 
 impl IntelUmaV1 {
-    const NVME_BW_BYTES_PER_NS: f64 = 5.2 * (1u64 << 30) as f64 / 1e9;
-    const RAM_BW_BYTES_PER_NS: f64 = 26.0 * (1u64 << 30) as f64 / 1e9;
-    /// Xe-LPG effective BW conservatively capped at RAM BW since the
-    /// iGPU shares LPDDR5X with CPU — there is no separate GPU memory
-    /// bus to win on. Refinement under F2.
-    const GPU_BW_BYTES_PER_NS: f64 = 26.0 * (1u64 << 30) as f64 / 1e9;
+    /// Calibrated from iobench F (scattered per-tensor reads) on
+    /// `21R2S3K400` against a 16 GB Gemma-4 GGUF.
+    const NVME_BW_BYTES_PER_NS: f64 = 1.41 * (1u64 << 30) as f64 / 1e9;
+    /// Calibrated from `hypura profile` memory.bandwidth_bytes_per_sec
+    /// (LPDDR5X memcpy benchmark).
+    const RAM_BW_BYTES_PER_NS: f64 = 26.1 * (1u64 << 30) as f64 / 1e9;
+    /// Xe-LPG shares the LPDDR5X bus with CPU, so effective bandwidth
+    /// cannot exceed RAM BW under contention. The Phase 0 prefill
+    /// measurement (358 tok/s SYCL vs 124 tok/s CPU on Gemma 1B,
+    /// §4 Phase 0) suggests iGPU compute IS 2.9× faster than CPU on
+    /// large-batch matmul, but its bandwidth is RAM-limited. Effective
+    /// memory bandwidth for compute = RAM BW.
+    const GPU_BW_BYTES_PER_NS: f64 = 26.1 * (1u64 << 30) as f64 / 1e9;
     const OS_OVERHEAD: u64 = 1 << 30;
 }
 
@@ -292,8 +308,8 @@ mod tests {
         assert_eq!(m.os_overhead_bytes(), 1u64 << 30);
         let mb = 1u64 << 20;
         let cost = m.read_cost_ns(mb, StorageTier::Nvme);
-        // 5.2 GB/s ≈ 180 µs / MB
-        assert!((170_000..200_000).contains(&cost), "got {cost}");
+        // 1.41 GB/s ≈ 711 µs / MB (calibrated from iobench scattered reads)
+        assert!((650_000..800_000).contains(&cost), "got {cost}");
     }
 
     #[test]

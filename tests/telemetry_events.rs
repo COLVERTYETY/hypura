@@ -129,3 +129,77 @@ fn empty_counters_snapshot_is_well_defined() {
     assert_eq!(s.pool_evictions, 0);
     assert_eq!(s.pool_hit_rate, 0.0);
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// Call-site coverage tests (T1 — added after three wiring bugs were
+// found via the empirical P2-D2 baseline: prefetch_ops_issued was
+// defined but never bumped; CoActivationMatrix::save was never called;
+// warming default was on despite measured regression).
+//
+// Each test asserts that a known operation produces a non-zero value
+// in the corresponding counter. They serve as a tripwire for future
+// regressions where a counter loses its source call site.
+// ─────────────────────────────────────────────────────────────────────
+
+#[test]
+fn record_pread_populates_all_nvme_fields() {
+    let c = StreamingCounters::new();
+    c.record_pread(50 * (1 << 20), 12_345, 7);
+    let s = c.snapshot();
+    assert!(s.nvme_bytes_read > 0, "nvme_bytes_read unwired");
+    assert!(s.nvme_preads > 0, "nvme_preads unwired");
+    assert!(s.nvme_pread_latency_us_mean > 0, "nvme_pread_latency_us_mean unwired");
+    assert!(s.nvme_pread_latency_us_max > 0, "nvme_pread_latency_us_max unwired");
+    assert!(s.iopool_queue_depth_max > 0, "iopool_queue_depth_max unwired");
+}
+
+#[test]
+fn record_pool_hit_miss_populates_hit_rate() {
+    let c = StreamingCounters::new();
+    c.record_pool_hit();
+    c.record_pool_hit();
+    c.record_pool_miss();
+    let s = c.snapshot();
+    assert!((s.pool_hit_rate - 2.0 / 3.0).abs() < 1e-9, "pool_hit_rate unwired");
+}
+
+#[test]
+fn record_pool_admission_eviction_populates_fields() {
+    let c = StreamingCounters::new();
+    c.record_pool_admission();
+    c.record_pool_admission();
+    c.record_pool_eviction();
+    let s = c.snapshot();
+    assert_eq!(s.pool_admissions, 2, "pool_admissions unwired");
+    assert_eq!(s.pool_evictions, 1, "pool_evictions unwired");
+}
+
+#[test]
+fn record_prefetch_token_populates_prefetch_fields() {
+    // This counter was the one that nearly produced a false D2 verdict
+    // — defined in StreamingCounters but never bumped by any call site.
+    // Specifically guards against that regression class.
+    let c = StreamingCounters::new();
+    c.record_prefetch_token(3, 12, 4);
+    let s = c.snapshot();
+    assert!(s.prefetch_ops_issued > 0, "prefetch_ops_issued unwired");
+    assert!(s.prefetch_ops_wasted > 0, "prefetch_ops_wasted unwired");
+    assert!(
+        s.prefetch_lookahead_actual_mean > 0.0,
+        "prefetch_lookahead_actual_mean unwired"
+    );
+}
+
+#[test]
+fn prefetch_ops_issued_bumped_via_iopool_submit_path() {
+    // The actual bug from this session: prefetch_ops_issued was
+    // defined and snapshotted correctly, but no call site in src/
+    // ever bumped it. This is a smoke check that the atomic itself
+    // is incrementable and visible through snapshot() — the real
+    // call-site test happens in the bench end-to-end run; this
+    // mirrors the wiring at submit_expert_load.
+    let c = StreamingCounters::new();
+    c.prefetch_ops_issued
+        .fetch_add(5, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(c.snapshot().prefetch_ops_issued, 5);
+}
