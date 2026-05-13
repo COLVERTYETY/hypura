@@ -12,6 +12,57 @@ pub use types::{IoTrace, LayerStatus, PrefetchRequest, TensorLocation, TraceEven
 
 pub(crate) use iopool::{IoCompletion, IoPoolTask};
 
+/// Phase 2 (#5) F2 — merge contiguous pread regions into larger
+/// blocks before submission, to amortise per-pread overhead. A new
+/// task is started when:
+///   (a) the next region's file_offset != prev's file_offset + size
+///       (non-contiguous; can't combine into one pread), OR
+///   (b) the running merged size has reached `min_block`.
+///
+/// Each task's inner Vec is a single contiguous run that the worker
+/// will pread sequentially. Returns the new partition; the order of
+/// regions within a task is preserved.
+fn coalesce_regions(
+    tasks: Vec<Vec<(usize, usize, u64)>>,
+    min_block: usize,
+) -> Vec<Vec<(usize, usize, u64)>> {
+    // Flatten all incoming regions first (we lose the original
+    // task boundaries; they were just chunking-for-workers, and the
+    // coalesce step does its own chunking).
+    let mut flat: Vec<(usize, usize, u64)> = tasks.into_iter().flatten().collect();
+    if flat.is_empty() {
+        return Vec::new();
+    }
+    // Sort by file offset for deterministic contiguity detection.
+    flat.sort_by_key(|&(_, _, file_offset)| file_offset);
+
+    let mut out: Vec<Vec<(usize, usize, u64)>> = Vec::new();
+    let mut current: Vec<(usize, usize, u64)> = Vec::new();
+    let mut current_bytes: usize = 0;
+    let mut last_end: Option<u64> = None;
+
+    for (offset, size, file_offset) in flat {
+        let is_contiguous = matches!(last_end, Some(end) if end == file_offset);
+        if !is_contiguous && !current.is_empty() {
+            // Break: non-contiguous from previous run.
+            out.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.push((offset, size, file_offset));
+        current_bytes += size;
+        last_end = Some(file_offset + size as u64);
+        if current_bytes >= min_block {
+            out.push(std::mem::take(&mut current));
+            current_bytes = 0;
+            last_end = None;
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::path::{Path, PathBuf};
@@ -201,6 +252,19 @@ impl PrefetchState {
             status.insert(layer_idx, LayerStatus::Loaded);
             self.layer_notify.notify_all();
             return;
+        }
+
+        // Phase 2 (#5) F2 block-size coalescing — when
+        // HYPURA_IOPOOL_MIN_BLOCK_SIZE is set, merge contiguous regions
+        // until each task hits the saturation block size (default off;
+        // §5.5.1 sweep saturated at 50 MB). Reduces per-pread overhead
+        // on long-prompt prefill where many small expert regions get
+        // submitted.
+        let min_block = crate::config::IntelDeviations::resolve()
+            .iopool_min_block_size
+            .unwrap_or(0);
+        if min_block > 0 {
+            task_regions = coalesce_regions(task_regions, min_block);
         }
 
         let completion = Arc::new(IoCompletion {
@@ -1012,8 +1076,21 @@ impl PrefetchState {
         });
 
         let pool_lock = self.io_pool.lock().unwrap();
+        let issued = task_regions.len() as u32;
         if let Some(ref pool) = *pool_lock {
             if pool.tx.is_some() {
+                // Phase 1 (#4) — DenseFfnStreaming prefetch: bump
+                // prefetch_ops_issued and record lookahead. `dense_ffn_lookahead`
+                // is the configured stride from the active pool sizing
+                // (see prepare_inference dense-ffn branch).
+                pool.counters
+                    .prefetch_ops_issued
+                    .fetch_add(issued as u64, std::sync::atomic::Ordering::Relaxed);
+                pool.counters.record_prefetch_token(
+                    self.dense_ffn_lookahead.max(1),
+                    issued,
+                    0,
+                );
                 for regions in task_regions {
                     pool.submit(IoPoolTask {
                         regions,
@@ -2706,6 +2783,8 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
                 }
                 prefetch_experts.truncate(4);
 
+                let mut actual_lookahead: u32 = 0;
+                let mut ops_for_token: u32 = 0;
                 for lookahead in 1..4 {
                     let target = layer_idx + lookahead;
                     if target < state.num_layers
@@ -2715,7 +2794,25 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
                             layer_idx: target,
                             expert_ids: prefetch_experts.clone(),
                         });
+                        actual_lookahead = lookahead;
+                        ops_for_token = prefetch_experts.len() as u32;
                         break;
+                    }
+                }
+                // Phase 1 (#4) — record per-token prefetch lookahead so the
+                // StreamingSummary.prefetch_lookahead_actual_mean field
+                // populates. ops_wasted=0 for now (needs hindsight that we
+                // don't yet track). Counters live on the IoPool, not
+                // ExpertPool.
+                if actual_lookahead > 0 {
+                    if let Ok(pool_lock) = state.io_pool.lock() {
+                        if let Some(ref pool) = *pool_lock {
+                            pool.counters.record_prefetch_token(
+                                actual_lookahead,
+                                ops_for_token,
+                                0,
+                            );
+                        }
                     }
                 }
             }
@@ -2911,6 +3008,65 @@ mod tests {
     fn test_parse_layer_moe_topk() {
         assert_eq!(parse_layer_from_name("blk.5.ffn_moe_topk"), Some(5));
         assert_eq!(parse_layer_from_name("blk.31.ffn_moe_topk"), Some(31));
+    }
+
+    // Phase 2 (#5) coalesce_regions tests.
+
+    #[test]
+    fn coalesce_merges_contiguous_under_min_block() {
+        // 3 contiguous 10-byte regions at offset 100/110/120 →
+        // merged into one task because total 30 < min_block=100.
+        let input = vec![
+            vec![(0, 10, 100)],
+            vec![(10, 10, 110)],
+            vec![(20, 10, 120)],
+        ];
+        let out = coalesce_regions(input, 100);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].len(), 3);
+        let total: usize = out[0].iter().map(|(_, s, _)| s).sum();
+        assert_eq!(total, 30);
+    }
+
+    #[test]
+    fn coalesce_splits_at_non_contiguous() {
+        let input = vec![vec![(0, 10, 100), (10, 10, 200)]]; // 100..110, then jump to 200
+        let out = coalesce_regions(input, 1000);
+        assert_eq!(out.len(), 2, "expected split at the 110→200 gap");
+        assert_eq!(out[0].len(), 1);
+        assert_eq!(out[1].len(), 1);
+    }
+
+    #[test]
+    fn coalesce_splits_at_min_block_threshold() {
+        // 4 contiguous 30-byte regions; min_block=50 → split after
+        // the second (60 bytes >= 50).
+        let input: Vec<Vec<(usize, usize, u64)>> = (0u64..4)
+            .map(|i| vec![(i as usize * 30, 30, i * 30 + 1_000)])
+            .collect();
+        let out = coalesce_regions(input, 50);
+        // Region 0 + 1 = 60 (>= 50) → first task. Region 2 + 3 = 60 → second.
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].len(), 2);
+        assert_eq!(out[1].len(), 2);
+    }
+
+    #[test]
+    fn coalesce_empty_input_returns_empty() {
+        let out = coalesce_regions(vec![], 1024);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn coalesce_preserves_sort_invariant() {
+        // Even if input is unsorted by file_offset, output should
+        // group by contiguity correctly after sorting.
+        let input = vec![vec![(0, 10, 200), (10, 10, 100), (20, 10, 110)]];
+        let out = coalesce_regions(input, 100);
+        // After sorting: 100..110, 110..120, 200..210
+        //   100..120 contiguous → 1 task
+        //   200..210 separate → another task
+        assert_eq!(out.len(), 2);
     }
 
     #[test]
