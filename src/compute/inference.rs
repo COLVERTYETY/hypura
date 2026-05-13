@@ -210,8 +210,15 @@ pub fn load_model(
         .keep_nvme_resident
         .store(keep_resident, std::sync::atomic::Ordering::Relaxed);
 
-    // Start multi-threaded I/O pool
-    let num_io_workers = (num_performance_cores() as usize / 2).clamp(2, 4);
+    // Start multi-threaded I/O pool. Upstream-adaptive default
+    // `(num_performance_cores / 2).clamp(2, 4)` yields N=4 on M1 Max
+    // (10 P-cores) and N=2 on Arrow Lake-U (4 P-cores), which matches
+    // the findings.md §5.5.1 NVMe saturation point. Intel-port
+    // deviation `HYPURA_IOPOOL_WORKERS=<N>` overrides for explicit
+    // sweep / comparison runs (see hypura/src/config.rs).
+    let num_io_workers = crate::config::IntelDeviations::from_env()
+        .iopool_workers
+        .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
     prefetch_state.start_io_pool(num_io_workers)?;
 
     if should_preload {
@@ -841,8 +848,12 @@ pub fn generate_with_nvme_scheduling(
             .store(keep_resident, std::sync::atomic::Ordering::Relaxed);
     }
 
-    // Start multi-threaded I/O pool (opens per-worker F_NOCACHE fds)
-    let num_io_workers = (num_performance_cores() as usize / 2).clamp(2, 4);
+    // Start multi-threaded I/O pool (opens per-worker fd / posix_fadvise).
+    // Same upstream-adaptive default + Intel-port override as the
+    // start_io_pool call site in `prepare_inference` above.
+    let num_io_workers = crate::config::IntelDeviations::from_env()
+        .iopool_workers
+        .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
     prefetch_state.start_io_pool(num_io_workers)?;
 
     // Only preload when the full model fits with 6 GB headroom.

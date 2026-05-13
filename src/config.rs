@@ -46,10 +46,14 @@ pub enum KvPinningPolicy {
 #[derive(Debug, Clone)]
 pub struct IntelDeviations {
     pub placement_cost_model: PlacementCostModel,
-    /// Number of pthread workers in the NVMe IoPool. Hypura's M1 Max
-    /// default is 4; characterised at N=2 on the dev Intel NVMe (see
-    /// `findings.md` §5.5.1). Override via `HYPURA_IOPOOL_WORKERS`.
-    pub iopool_workers: usize,
+    /// Optional override for the NVMe IoPool worker count. `None` means
+    /// upstream-faithful: `(num_performance_cores / 2).clamp(2, 4)`,
+    /// which yields N=4 on M1 Max (10 P-cores) and N=2 on the dev box
+    /// Arrow Lake-U (4 P-cores). The NVMe sweep in `findings.md` §5.5.1
+    /// confirmed N=2 is the saturation point on this drive; the env var
+    /// exists for sweeps and for explicit upstream-N=4 comparison runs.
+    /// Override via `HYPURA_IOPOOL_WORKERS=<N>`.
+    pub iopool_workers: Option<usize>,
     pub kv_pinning_policy: KvPinningPolicy,
 }
 
@@ -58,7 +62,7 @@ impl Default for IntelDeviations {
     fn default() -> Self {
         Self {
             placement_cost_model: PlacementCostModel::UpstreamApple,
-            iopool_workers: 4,
+            iopool_workers: None,
             kv_pinning_policy: KvPinningPolicy::UpstreamHeuristic,
         }
     }
@@ -90,10 +94,9 @@ impl IntelDeviations {
 
         if let Ok(v) = env::var("HYPURA_IOPOOL_WORKERS") {
             match v.parse::<usize>() {
-                Ok(n) if n >= 1 => cfg.iopool_workers = n,
+                Ok(n) if n >= 1 => cfg.iopool_workers = Some(n),
                 _ => tracing::warn!(
-                    "HYPURA_IOPOOL_WORKERS={v:?} not a positive integer; using default {}",
-                    cfg.iopool_workers
+                    "HYPURA_IOPOOL_WORKERS={v:?} not a positive integer; falling back to upstream-adaptive"
                 ),
             }
         }
@@ -121,7 +124,7 @@ impl IntelDeviations {
     /// a measurement run.
     pub fn has_deviations(&self) -> bool {
         self.placement_cost_model != PlacementCostModel::UpstreamApple
-            || self.iopool_workers != 4
+            || self.iopool_workers.is_some()
             || self.kv_pinning_policy != KvPinningPolicy::UpstreamHeuristic
     }
 }
@@ -135,7 +138,7 @@ mod tests {
         let cfg = IntelDeviations::default();
         assert!(!cfg.has_deviations());
         assert_eq!(cfg.placement_cost_model, PlacementCostModel::UpstreamApple);
-        assert_eq!(cfg.iopool_workers, 4);
+        assert_eq!(cfg.iopool_workers, None);
         assert_eq!(cfg.kv_pinning_policy, KvPinningPolicy::UpstreamHeuristic);
     }
 }
