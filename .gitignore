@@ -19,3 +19,4 @@
 .idea/
 .vscode/
 *.code-workspace
+scripts/nvme_iopool_sweep
