@@ -23,6 +23,38 @@ use crate::config::PlacementCostModel;
 use crate::profiler::types::HardwareProfile;
 use crate::scheduler::types::StorageTier;
 
+// ─────────────────────────────────────────────────────────────────────
+// Cross-cutting placement constants
+//
+// These four constants were historically defined at the top of
+// scheduler::placement and used directly by the LP/greedy/streaming
+// branches. They are inputs to the cost model (or hardware-specific
+// memory accounting), so they live with the cost model now. The
+// IntelUmaV1 calibration in F2 will replace at least OS_OVERHEAD and
+// SYNC_OVERHEAD_PER_LAYER_US with measured values for Arrow Lake-U.
+// ─────────────────────────────────────────────────────────────────────
+
+/// OS reservation (macOS default). Apple Silicon kernel + WindowServer
+/// typically consume 3-4 GB; this is the placement-solver-side cap.
+/// `IntelUmaV1::os_overhead_bytes()` returns a different value.
+pub const OS_OVERHEAD: u64 = 2 * (1 << 30);
+
+/// GPU runtime overhead reserved for compute buffers + framework
+/// overhead. Measured ~362 MiB on M1 Max Metal; rounded up to 1 GiB.
+pub const GPU_RUNTIME_OVERHEAD: u64 = 1 << 30;
+
+/// Per-layer CPU-GPU synchronisation cost. Used by `estimator` and by
+/// the LP objective. 50µs is the measured M1 Max number; Arrow Lake-U
+/// is expected to be similar (PCIe-side) but unmeasured.
+pub const SYNC_OVERHEAD_PER_LAYER_US: f64 = 50.0;
+
+/// MoE neuron-cache hit rate, used to discount NVMe pull cost for
+/// expert tensors. 96.5% is the PowerInfer-2 reference; the §12
+/// finding that Mixtral pool covers 29% means this constant is
+/// probably wrong for hypura's actual cache and should be re-fit
+/// from `phase8_logs/*.json` once the D2 verdict lands.
+pub const MOE_CACHE_HIT_RATE: f64 = 0.965;
+
 /// Per-tier cost terms consumed by the placement solver. Units are
 /// nanoseconds for both read and residency-per-token so the LP
 /// objective stays in a single dimension.
@@ -60,8 +92,9 @@ impl AppleSiliconV1 {
     const RAM_BW_BYTES_PER_NS: f64 = 100.0 * (1u64 << 30) as f64 / 1e9;
     /// Metal residency target: zero overhead once placed.
     const GPU_BW_BYTES_PER_NS: f64 = 400.0 * (1u64 << 30) as f64 / 1e9;
-    /// Matches `placement.rs::OS_OVERHEAD`.
-    const OS_OVERHEAD: u64 = 2 * (1u64 << 30);
+    // OS_OVERHEAD now lives at module level (above) as the
+    // upstream-faithful constant; AppleSiliconV1 returns it from
+    // os_overhead_bytes().
 }
 
 impl TierCostModel for AppleSiliconV1 {
@@ -88,7 +121,7 @@ impl TierCostModel for AppleSiliconV1 {
     }
 
     fn os_overhead_bytes(&self) -> u64 {
-        Self::OS_OVERHEAD
+        OS_OVERHEAD
     }
 }
 

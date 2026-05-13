@@ -9,10 +9,11 @@ use crate::profiler::types::HardwareProfile;
 use crate::scheduler::prefetch::build_prefetch_schedule;
 use crate::scheduler::types::*;
 
-const OS_OVERHEAD: u64 = 2 * (1 << 30); // 2 GiB reserved for macOS
-const GPU_RUNTIME_OVERHEAD: u64 = 1 << 30; // 1 GiB reserved for compute buffers + Metal overhead (actual usage ~362 MiB)
-const SYNC_OVERHEAD_PER_LAYER_US: f64 = 50.0; // 50μs CPU-GPU sync per layer
-const MOE_CACHE_HIT_RATE: f64 = 0.965; // From PowerInfer-2, matches estimator.rs
+// P3-C2 / F2: these constants migrated into scheduler::cost_model so
+// the IntelUmaV1 calibration in phase 4 can override them per-platform.
+use crate::scheduler::cost_model::{
+    GPU_RUNTIME_OVERHEAD, MOE_CACHE_HIT_RATE, OS_OVERHEAD, SYNC_OVERHEAD_PER_LAYER_US,
+};
 
 pub fn compute_placement(
     model: &GgufFile,
