@@ -868,28 +868,21 @@ pub fn generate_with_nvme_scheduling(
     // Start multi-threaded I/O pool (opens per-worker fd / posix_fadvise).
     // Same upstream-adaptive default + Intel-port override as the
     // start_io_pool call site in `prepare_inference` above.
-    let num_io_workers = {
-        let upstream = crate::config::IntelDeviations::resolve()
-            .iopool_workers
-            .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
-        // B1-n2-segfault workaround: ExpertStreaming + N>=2 races on
-        // pool slot reuse and produces NaN tensor data → swiglu assert
-        // crash in ggml. Cap at N=1 for ExpertStreaming until the
-        // pool-slot-reference-counting fix lands. Override via env
-        // HYPURA_FORCE_MULTI_WORKER=1 for diagnosis runs.
-        let force_multi = std::env::var("HYPURA_FORCE_MULTI_WORKER")
-            .map(|v| v == "1" || v == "true")
-            .unwrap_or(false);
-        if expert_streaming && upstream > 1 && !force_multi {
-            tracing::warn!(
-                "Capping IoPool workers at 1 for ExpertStreaming mode (was {upstream}) — \
-                 see B1-n2-segfault; override with HYPURA_FORCE_MULTI_WORKER=1"
-            );
-            1
-        } else {
-            upstream
-        }
-    };
+    // Phase A (refcount-fix): N=1 cap for ExpertStreaming removed.
+    // The ExpertPool::in_use_per_layer counter (bumped by
+    // eval_callback_expert_streaming ASK=true / decremented ASK=false)
+    // makes the eviction policy refuse to reuse pool slots that are
+    // currently being read by ggml compute threads, eliminating the
+    // NaN race that motivated the cap in commit 05385a5. The env
+    // override knob HYPURA_FORCE_MULTI_WORKER stays as a kill-switch
+    // (set to 0/false to force N=1 if a regression appears).
+    let num_io_workers = crate::config::IntelDeviations::resolve()
+        .iopool_workers
+        .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
+    let force_single = std::env::var("HYPURA_FORCE_SINGLE_WORKER")
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(false);
+    let num_io_workers = if force_single { 1 } else { num_io_workers };
     prefetch_state.start_io_pool(num_io_workers)?;
 
     // Only preload when the full model fits with 6 GB headroom.

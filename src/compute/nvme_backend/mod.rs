@@ -1567,6 +1567,14 @@ pub struct ExpertPool {
     /// relative to admits (policy bug evicting hot experts).
     pub admissions: AtomicU64,
     pub evictions: AtomicU64,
+    /// Phase A (refcount-fix): per-layer in-use counter. Incremented by
+    /// `eval_callback_expert_streaming` ASK=true before ggml computes
+    /// the layer; decremented by ASK=false after compute completes.
+    /// `allocate_layer` refuses to evict layers with `in_use > 0`,
+    /// eliminating the cross-token slot-reuse race that produced NaN
+    /// tensor data under N≥2 IoPool workers (the bug that motivated
+    /// the N=1 cap in commit `05385a5`).
+    pub in_use_per_layer: Mutex<HashMap<u32, u32>>,
 }
 
 unsafe impl Send for ExpertPool {}
@@ -1585,6 +1593,60 @@ impl ExpertPool {
             free_slots,
             admissions: AtomicU64::new(0),
             evictions: AtomicU64::new(0),
+            in_use_per_layer: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Phase A (refcount-fix): mark a layer's pool slots as in-use by
+    /// the ggml compute thread. Called from
+    /// `eval_callback_expert_streaming` ASK=true before compute starts.
+    pub fn mark_layer_in_use(&self, layer_idx: u32) {
+        let mut map = self
+            .in_use_per_layer
+            .lock()
+            .expect("ExpertPool::in_use_per_layer mutex poisoned (mark)");
+        *map.entry(layer_idx).or_insert(0) += 1;
+    }
+
+    /// Phase A (refcount-fix): release a layer's in-use ref. Called
+    /// from `eval_callback_expert_streaming` ASK=false after compute
+    /// completes. Removes the entry when the counter reaches 0 to keep
+    /// the map small.
+    pub fn mark_layer_done(&self, layer_idx: u32) {
+        let mut map = self
+            .in_use_per_layer
+            .lock()
+            .expect("ExpertPool::in_use_per_layer mutex poisoned (done)");
+        if let Some(c) = map.get_mut(&layer_idx) {
+            if *c > 0 {
+                *c -= 1;
+            }
+            if *c == 0 {
+                map.remove(&layer_idx);
+            }
+        }
+    }
+
+    /// Snapshot the in-use map; used by `allocate_layer` to filter
+    /// victims and by diagnostics.
+    fn in_use_snapshot(&self) -> HashMap<u32, u32> {
+        self.in_use_per_layer
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default()
+    }
+
+    /// Clear all in-use marks. Called at token boundaries (when
+    /// `current_layer` transitions backward) to prevent ASK=true /
+    /// ASK=false imbalances from leaking counters across tokens —
+    /// in practice ggml fires more ASK=true than ASK=false for the
+    /// last tensor of each layer (graph_splits boundary), so without
+    /// this clear the in_use map accumulates one extra mark per
+    /// layer per token and the eviction policy eventually has no
+    /// safe victim.
+    pub fn clear_in_use(&self) {
+        if let Ok(mut map) = self.in_use_per_layer.lock() {
+            map.clear();
         }
     }
 
@@ -1608,35 +1670,51 @@ impl ExpertPool {
         }
 
         let mut slots = Vec::with_capacity(num_tensors);
+        // Phase A: snapshot in-use map once per allocate_layer call to
+        // avoid lock thrash inside the loop.
+        let in_use = self.in_use_snapshot();
         for _ in 0..num_tensors {
             if let Some(slot) = self.free_slots.pop() {
                 slots.push(slot);
             } else {
-                // Pool full — evict, preferring layers farthest from
-                // the current compute frontier. NEVER evict
-                // `current_layer` (its tensors are mid-read by ggml)
-                // or `layer_idx` (just being admitted).
+                // Pool full — evict, preferring layers that are NOT
+                // (a) the target, (b) the current compute frontier, or
+                // (c) marked in-use by the eval_callback ASK=true hook.
+                // Filter (c) is the Phase-A refcount fix that eliminates
+                // the NaN race that motivated the N=1 cap.
                 let evictable: Vec<u32> = self
                     .layer_slots
                     .keys()
                     .copied()
-                    .filter(|&l| l != layer_idx && l != current_layer)
+                    .filter(|&l| {
+                        l != layer_idx
+                            && l != current_layer
+                            && in_use.get(&l).copied().unwrap_or(0) == 0
+                    })
                     .collect();
-                let victim = evictable
-                    .iter()
-                    .copied()
-                    .min()
-                    .unwrap_or_else(|| {
-                        // No safe victim. As a last resort, evict the
-                        // smallest layer != target. The NaN risk is back
-                        // but at least we don't deadlock on free_slots.pop.
-                        self.layer_slots
-                            .keys()
-                            .filter(|&&l| l != layer_idx)
-                            .copied()
-                            .min()
-                            .unwrap_or(0)
-                    });
+                let victim = evictable.iter().copied().min().unwrap_or_else(|| {
+                    // No safe victim — pool is genuinely undersized for
+                    // the workload (every other layer is currently being
+                    // computed). Log loudly and fall back to the
+                    // previous behaviour (lowest non-target layer).
+                    // The NaN risk reappears but at least the run
+                    // doesn't deadlock on `free_slots.pop()`.
+                    tracing::error!(
+                        "ExpertPool::allocate_layer: no evictable layer for {} \
+                         (current={}, in_use={:?}); falling back to unsafe eviction. \
+                         Pool is undersized for this workload — consider \
+                         HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER > 1.0",
+                        layer_idx,
+                        current_layer,
+                        in_use,
+                    );
+                    self.layer_slots
+                        .keys()
+                        .filter(|&&l| l != layer_idx)
+                        .copied()
+                        .min()
+                        .unwrap_or(0)
+                });
                 self.evictions.fetch_add(1, Ordering::Relaxed);
                 self.release_layer(victim);
                 let slot = self.free_slots.pop().expect("pool exhausted after eviction");
@@ -2506,6 +2584,17 @@ fn eval_callback_dense_ffn_streaming(state: &PrefetchState, layer_idx: u32, ask:
 /// Expert-streaming eval_callback path: load only selected experts on demand.
 fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bool) -> bool {
     if ask {
+        // Phase A (refcount-fix): mark this layer's pool slots as
+        // in-use before ggml starts reading them. The post-compute
+        // ASK=false branch below will decrement. Eviction policy
+        // (ExpertPool::allocate_layer) refuses to evict in-use
+        // layers, eliminating the cross-token NaN-corruption race.
+        if let Ok(pool_lock) = state.expert_pool.lock() {
+            if let Some(ref pool) = *pool_lock {
+                pool.mark_layer_in_use(layer_idx);
+            }
+        }
+
         // Before computation: load selected experts for this MoE layer
         if !state.expert_layouts.contains_key(&layer_idx) {
             // Non-MoE layer within the model — data is GPU-resident, nothing to do
@@ -2540,10 +2629,38 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
             }
         }
     } else {
+        // Phase A (refcount-fix): release this layer's in-use ref now
+        // that ggml has finished reading its pool slots. Pairs with the
+        // mark_layer_in_use() call in the ASK=true branch above. Eviction
+        // policy can now safely reuse this layer's slots.
+        if let Ok(pool_lock) = state.expert_pool.lock() {
+            if let Some(ref pool) = *pool_lock {
+                pool.mark_layer_done(layer_idx);
+            }
+        }
+
         // After computation: track layer, record co-activation, prefetch next
         let prev = state
             .current_layer
             .swap(layer_idx as i32, Ordering::Relaxed);
+
+        // Phase A safety net: at token boundaries (current_layer
+        // transitions backward — typically 31 → 0 between tokens),
+        // clear the in-use map. Empirically ggml fires more ASK=true
+        // than ASK=false events for the last tensor of each layer at
+        // graph_split boundaries, so the counter leaks ~1 per layer
+        // per token. Without this clear the eviction policy
+        // eventually finds every layer marked in-use and falls back
+        // to unsafe eviction.
+        if prev > layer_idx as i32 {
+            if let Ok(pool_lock) = state.expert_pool.lock() {
+                if let Some(ref pool) = *pool_lock {
+                    pool.clear_in_use();
+                    // Re-mark current layer as in-use (we just cleared it).
+                    pool.mark_layer_in_use(layer_idx);
+                }
+            }
+        }
 
         if state.expert_layouts.contains_key(&layer_idx) {
             if let Some(experts) = state
