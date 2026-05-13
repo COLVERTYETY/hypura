@@ -113,7 +113,9 @@ impl IoPool {
                 .spawn(move || {
                     io_worker(fd, rx, state, bytes_loaded, load_time_ns, counters, in_flight)
                 })
-                .expect("failed to spawn I/O worker");
+                .map_err(|e| {
+                    anyhow::anyhow!("failed to spawn IoPool worker {i}: {e}")
+                })?;
             handles.push(handle);
         }
 
@@ -193,7 +195,19 @@ fn io_worker(
 ) {
     loop {
         let task = {
-            let rx = rx.lock().unwrap();
+            // invariant: the shared rx mutex is only locked here; any
+            // panic during dispatch would poison it and we want the
+            // worker to exit cleanly rather than panic-cascade.
+            let rx = match rx.lock() {
+                Ok(g) => g,
+                Err(poisoned) => {
+                    tracing::error!(
+                        "IoPool worker exiting: rx mutex poisoned ({:?})",
+                        poisoned
+                    );
+                    return;
+                }
+            };
             match rx.recv() {
                 Ok(task) => task,
                 Err(_) => return, // Channel closed
@@ -228,10 +242,23 @@ fn io_worker(
                 });
             }
             if task.completion.update_status {
-                // Last task for this layer — mark complete
-                let mut status = state.layer_status.lock().unwrap();
-                status.insert(task.completion.layer_idx, LayerStatus::Loaded);
-                state.layer_notify.notify_all();
+                // Last task for this layer — mark complete.
+                // Poisoned mutex here is unrecoverable for this worker;
+                // log and skip the notify, the wait-side will time out
+                // or deadlock at most one layer-load slot.
+                match state.layer_status.lock() {
+                    Ok(mut status) => {
+                        status.insert(task.completion.layer_idx, LayerStatus::Loaded);
+                        state.layer_notify.notify_all();
+                    }
+                    Err(poisoned) => {
+                        tracing::error!(
+                            "IoPool: layer_status mutex poisoned at layer {} ({:?})",
+                            task.completion.layer_idx,
+                            poisoned,
+                        );
+                    }
+                }
             }
         }
     }
