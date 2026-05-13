@@ -1214,6 +1214,43 @@ impl PrefetchState {
         }
     }
 
+    /// Persist the in-memory CoActivationMatrix to its canonical path
+    /// under `~/.hypura/coactivation/<model-hash>/`. Called at end of
+    /// run by `generate_with_nvme_scheduling` so the next invocation
+    /// can warm-cache from disk via `warm_cache_from_coactivation`,
+    /// cutting the cold-start stall observed in P2-D2 baselines (47
+    /// stalls × ~44ms = 2065ms on Mixtral token 1).
+    ///
+    /// Silent on failure — losing co-activation data is a perf
+    /// degradation, not a correctness issue. Records reason at debug
+    /// level so investigators can find it.
+    pub fn persist_coactivation(&self) {
+        let co_act = match self.co_activation.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                tracing::debug!("co_activation mutex poisoned; skipping persist");
+                return;
+            }
+        };
+        if !co_act.has_data() {
+            tracing::debug!("co_activation matrix has no data; skipping persist");
+            return;
+        }
+        let path = crate::cache::coactivation::CoActivationMatrix::persistence_path(
+            &self.model_path,
+        );
+        match co_act.save(&path) {
+            Ok(()) => tracing::info!(
+                "co-activation matrix persisted: {} (next run can warm-cache)",
+                path.display()
+            ),
+            Err(e) => tracing::debug!(
+                "co-activation persist failed at {}: {e}",
+                path.display()
+            ),
+        }
+    }
+
     /// Warm the neuron cache by pre-loading the most frequently activated experts
     /// from co-activation data. Reduces first-token stalls in expert-streaming mode.
     pub fn warm_cache_from_coactivation(&self) {

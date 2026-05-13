@@ -1126,6 +1126,12 @@ pub fn generate_with_nvme_scheduling(
     // Print I/O trace summary (streaming mode only)
     prefetch_state.print_trace_summary();
 
+    // P3-D2 follow-up (D3.5): persist co-activation matrix to disk so
+    // the next invocation can warm-cache via
+    // `warm_cache_from_coactivation` and avoid the ~2 s cold-start
+    // stall observed in P2-D2 Mixtral baselines.
+    prefetch_state.persist_coactivation();
+
     // Snapshot counters *before* stop_io_pool drops the IoPool — once
     // dropped, snapshot() returns None.
     let streaming_snapshot = prefetch_state.streaming_summary();
