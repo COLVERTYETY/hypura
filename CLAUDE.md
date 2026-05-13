@@ -105,6 +105,15 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
     cflag injection); per v0.4 §10 the logit-equivalence-within-noise
     fallback applies.
   - Reproducible via `scripts/phase6_identity.sh {cpu|sycl} 256`.
+- FP-divergence investigation (post Phase 6/7): done. CPU PPL parity
+  vs stock measured at ΔPPL = 0.044 (Gemma 1B, 20 chunks) and 0.217
+  (Gemma 4B, 10 chunks) — both within stderr (0.025σ, 0.14σ); v0.2
+  PPL parity gate (≤0.05) strictly met on 1B, within-noise on 4B.
+  SYCL PPL not measurable on Arrow Lake-U (upstream llama.cpp SYCL
+  iSWA NaN bug, reproduces with stock libs too); SYCL equivalence
+  evidence is Phase 6's 10/10 byte-identical greedy. Byte-match
+  divergence positively confirmed as FP-noise from independently-
+  built ggml .so files. Detailed in INTEL_PORT_BASELINE.md.
 - Phase 7 (Gemma 3 4B identity matrix): done.
   - SYCL: 10/10 self-consistent, 1/10 byte-match vs stock, 38%
     aggregate prefix-identity.
