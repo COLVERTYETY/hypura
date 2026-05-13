@@ -326,6 +326,14 @@ fn try_expert_streaming_assign(
         .map(|t| t.size_bytes)
         .sum();
 
+    tracing::debug!(
+        "try_expert_streaming_assign: non_expert={:.2}GB expert={:.2}GB unified_limit={:.2}GB gpu_bytes={:.2}GB",
+        non_expert_bytes as f64 / (1u64 << 30) as f64,
+        expert_bytes as f64 / (1u64 << 30) as f64,
+        caps.unified_limit as f64 / (1u64 << 30) as f64,
+        caps.gpu_bytes as f64 / (1u64 << 30) as f64,
+    );
+
     // Only use expert-streaming if: non-experts fit in memory AND experts would overflow.
     // Also: expert buffer virtual allocation must fit in Metal's address space.
     // On unified memory, Metal sees all process memory — a 30 GB posix_memalign buffer
@@ -333,6 +341,9 @@ fn try_expert_streaming_assign(
     // (gpu_max - non_expert_bytes - 1 GB headroom) to stay within Metal limits.
     let total = non_expert_bytes + expert_bytes;
     if non_expert_bytes > caps.unified_limit || total <= caps.unified_limit {
+        tracing::debug!(
+            "try_expert_streaming_assign: skipped via outer fit check (non_expert > unified OR total <= unified)"
+        );
         return None; // Either doesn't fit at all, or everything fits (use keep-resident)
     }
 
