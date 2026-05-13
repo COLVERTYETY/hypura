@@ -293,6 +293,15 @@ impl PrefetchState {
         let pool = self.io_pool.lock().unwrap();
         if let Some(ref pool) = *pool {
             if pool.tx.is_some() {
+                // P3-D1.2 follow-up: this is the speculative-prefetch
+                // call site, so bump prefetch_ops_issued per submitted
+                // task. Distinguishes speculative loads from synchronous
+                // ensure_layer_loaded misses (which submit via
+                // submit_layer_load and DO NOT bump this counter).
+                let issued = task_regions.len() as u64;
+                pool.counters
+                    .prefetch_ops_issued
+                    .fetch_add(issued, std::sync::atomic::Ordering::Relaxed);
                 for regions in task_regions {
                     pool.submit(IoPoolTask {
                         regions,
