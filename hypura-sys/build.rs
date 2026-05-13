@@ -12,6 +12,13 @@ fn main() {
     let is_macos = target_os == "macos";
     let is_linux = target_os == "linux";
 
+    // Linux backend selection driven by cargo features (`cpu`, `sycl`).
+    // Mutual exclusion is enforced at the crate level in src/lib.rs.
+    let feat_cpu = env::var("CARGO_FEATURE_CPU").is_ok();
+    let feat_sycl = env::var("CARGO_FEATURE_SYCL").is_ok();
+    let linux_cpu = is_linux && feat_cpu && !feat_sycl;
+    let linux_sycl = is_linux && feat_sycl && !feat_cpu;
+
     // Build llama.cpp via cmake
     let mut cfg = cmake::Config::new(&llama_dir);
     cfg.define("BUILD_SHARED_LIBS", "OFF")
@@ -26,9 +33,14 @@ fn main() {
     if is_macos {
         cfg.define("GGML_METAL", "ON")
             .define("GGML_METAL_EMBED_LIBRARY", "ON");
-    } else if is_linux {
-        // Intel iGPU SYCL backend (Phase 1: build only; Phase 2 wires the
-        // custom buffer type to SYCL USM).
+    } else if linux_cpu {
+        // CPU + MKL BLAS path (roadmap v0.4 §5/§6).
+        cfg.define("GGML_BLAS", "ON")
+            .define("GGML_BLAS_VENDOR", "Intel10_64lp")
+            .define("CMAKE_C_COMPILER", "icx")
+            .define("CMAKE_CXX_COMPILER", "icpx");
+    } else if linux_sycl {
+        // Intel iGPU SYCL backend (roadmap v0.4 §7).
         cfg.define("GGML_SYCL", "ON")
             .define("GGML_SYCL_F16", "ON")
             .define("CMAKE_C_COMPILER", "icx")
@@ -52,35 +64,36 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=MetalKit");
         println!("cargo:rustc-link-lib=framework=Accelerate");
         println!("cargo:rustc-link-lib=c++");
-    } else if is_linux {
-        println!("cargo:rustc-link-lib=static=ggml-sycl");
-
-        // oneAPI runtime libs. setvars.sh must be sourced so these resolve.
+    } else if linux_cpu || linux_sycl {
+        // oneAPI runtime search paths shared by both Linux backends.
         if let Ok(oneapi) = env::var("ONEAPI_ROOT") {
             println!("cargo:rustc-link-search=native={}/compiler/latest/lib", oneapi);
             println!("cargo:rustc-link-search=native={}/mkl/latest/lib", oneapi);
             println!("cargo:rustc-link-search=native={}/tbb/latest/lib/intel64/gcc4.8", oneapi);
-            println!("cargo:rustc-link-search=native={}/dnnl/latest/lib", oneapi);
+            if linux_sycl {
+                println!("cargo:rustc-link-search=native={}/dnnl/latest/lib", oneapi);
+            }
         }
 
-        // SYCL + Level Zero + OpenCL + MKL (matches llama.cpp's SYCL backend deps).
-        // MKL must be linked with --no-as-needed so the dynamic loader pulls in
-        // libmkl_core (which provides mkl_serv_*) when libmkl_sycl_blas
-        // first calls into it at runtime.
-        println!("cargo:rustc-link-lib=dylib=sycl");
-        println!("cargo:rustc-link-lib=dylib=OpenCL");
-        println!("cargo:rustc-link-lib=dylib=ze_loader");
-        // MKL link group: keep all four NEEDED so libmkl_core (provides
-        // mkl_serv_*) loads at runtime alongside libmkl_sycl_blas. We pass
-        // these as raw link-args so we control --no-as-needed grouping
-        // (rustc-link-lib alone gets bracketed in --as-needed by the driver).
-        // MKL libs are linked via the top-level crate's build.rs using
-        // rustc-link-arg-bins, since rustc-link-arg* from a sys crate doesn't
-        // propagate to a sibling bin in the workspace.
+        if linux_sycl {
+            // SYCL backend: ggml-sycl + Level Zero + oneDNN.
+            println!("cargo:rustc-link-lib=static=ggml-sycl");
+            println!("cargo:rustc-link-lib=dylib=sycl");
+            println!("cargo:rustc-link-lib=dylib=OpenCL");
+            println!("cargo:rustc-link-lib=dylib=ze_loader");
+            println!("cargo:rustc-link-lib=dylib=dnnl");
+        } else {
+            // CPU + MKL BLAS backend (roadmap v0.4 §5/§6).
+            println!("cargo:rustc-link-lib=static=ggml-blas");
+        }
+
+        // MKL link group itself (mkl_intel_ilp64 / mkl_tbb_thread / mkl_core)
+        // is emitted from the top-level crate's build.rs via
+        // rustc-link-arg-bins so it can be bracketed in --no-as-needed.
         println!("cargo:rustc-link-lib=dylib=tbb");
-        println!("cargo:rustc-link-lib=dylib=dnnl");
-        // Intel compiler runtime: ggml-cpu compiled with icx emits SVML
-        // (vectorized math) symbol references that live in libsvml + libirng.
+
+        // Intel compiler runtime: ggml objects compiled with icx emit SVML
+        // (vectorized math) symbols that live in libsvml + friends.
         println!("cargo:rustc-link-lib=dylib=svml");
         println!("cargo:rustc-link-lib=dylib=irng");
         println!("cargo:rustc-link-lib=dylib=intlc");
@@ -147,6 +160,9 @@ fn main() {
         .write_to_file(out_path.join("bindings.rs"))
         .expect("Failed to write bindings");
 
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CPU");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SYCL");
+    println!("cargo:rerun-if-env-changed=ONEAPI_ROOT");
     println!("cargo:rerun-if-changed=wrapper.h");
     println!(
         "cargo:rerun-if-changed={}",

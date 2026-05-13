@@ -5,6 +5,12 @@ edition = "2021"
 description = "FFI bindings to llama.cpp for hypura"
 links = "llama"
 
+[features]
+# Linux-only feature switch; macOS always builds the Metal backend regardless.
+default = ["cpu"]
+cpu = []
+sycl = []
+
 [build-dependencies]
 cmake = "0.1"
 cc = "1"

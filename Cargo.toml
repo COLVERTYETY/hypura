@@ -14,8 +14,14 @@ default-run = "hypura"
 name = "hypura"
 path = "src/main.rs"
 
+[features]
+# Linux-only backend switch; ignored on macOS (Metal is always built).
+default = ["cpu"]
+cpu = ["hypura-sys/cpu"]
+sycl = ["hypura-sys/sycl"]
+
 [dependencies]
-hypura-sys = { path = "hypura-sys" }
+hypura-sys = { path = "hypura-sys", default-features = false }
 
 # CLI and config
 clap = { version = "4", features = ["derive"] }

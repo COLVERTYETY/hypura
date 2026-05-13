@@ -3,12 +3,12 @@
 // We can't emit rustc-link-arg-bins from hypura-sys (no bin target there),
 // so this build.rs owns linker grouping that applies at final binary link.
 //
-// Linux/Intel iGPU port: MKL static helpers (mkl_serv_*) live in
-// libmkl_core; the SYCL frontend libmkl_sycl_blas dlopens into them at
-// runtime. We bracket the four MKL libs in --no-as-needed so all four end
-// up as DT_NEEDED entries in the produced binary; otherwise the dynamic
-// loader fails with "undefined symbol: mkl_serv_strnlen_s" when MKL SYCL
-// dispatch first touches mkl_core.
+// Linux/Intel port: MKL static helpers (mkl_serv_*) live in libmkl_core; the
+// MKL frontend libs (libmkl_sycl_blas on the SYCL backend, libmkl_intel_ilp64
+// on both) dlopen into mkl_core at runtime. We bracket the MKL libs in
+// --no-as-needed so they all end up as DT_NEEDED entries in the produced
+// binary; otherwise the dynamic loader fails with
+// "undefined symbol: mkl_serv_strnlen_s" the first time MKL dispatches.
 
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -16,20 +16,34 @@ fn main() {
         return;
     }
 
+    let feat_cpu = std::env::var("CARGO_FEATURE_CPU").is_ok();
+    let feat_sycl = std::env::var("CARGO_FEATURE_SYCL").is_ok();
+    // hypura-sys enforces mutual exclusion and presence; just mirror.
+    if feat_cpu == feat_sycl {
+        return;
+    }
+
     if let Ok(oneapi) = std::env::var("ONEAPI_ROOT") {
         println!("cargo:rustc-link-arg-bins=-L{}/mkl/latest/lib", oneapi);
     }
 
-    for arg in [
-        "-Wl,--no-as-needed",
-        "-lmkl_sycl_blas",
+    // Common MKL link group (both backends need core + threading + ILP64).
+    let mut link_group: Vec<&str> = vec!["-Wl,--no-as-needed"];
+    if feat_sycl {
+        link_group.push("-lmkl_sycl_blas");
+    }
+    link_group.extend([
         "-lmkl_intel_ilp64",
         "-lmkl_tbb_thread",
         "-lmkl_core",
         "-Wl,--as-needed",
-    ] {
+    ]);
+
+    for arg in link_group {
         println!("cargo:rustc-link-arg-bins={}", arg);
     }
 
     println!("cargo:rerun-if-env-changed=ONEAPI_ROOT");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CPU");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SYCL");
 }
