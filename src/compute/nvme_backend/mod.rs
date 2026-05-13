@@ -15,7 +15,7 @@ pub(crate) use iopool::{IoCompletion, IoPoolTask};
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
@@ -460,16 +460,36 @@ impl PrefetchState {
     }
 
     /// Snapshot the streaming counters from the currently-running pool,
-    /// for `phase8_logs/*.json` capture by the bench harness. Returns
+    /// merged with NeuronCache + ExpertPool totals (P3-D1.2). Returns
     /// None if no pool has been started (e.g. FullResident mode).
+    /// The merged numbers are what bench writes to phase8_logs/*.json.
     pub fn streaming_summary(
         &self,
     ) -> Option<crate::telemetry::metrics::StreamingSummary> {
-        self.io_pool
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|p| p.counters.snapshot())
+        let pool_guard = self.io_pool.lock().ok()?;
+        let pool = pool_guard.as_ref()?;
+        let mut snap = pool.counters.snapshot();
+
+        // Overlay NeuronCache hit/miss totals — IoPool's record_pool_hit
+        // path isn't called from the cache itself; the cache maintains
+        // its own counts so we copy them here at snapshot time.
+        if let Ok(cache) = self.neuron_cache.lock() {
+            let hits = cache.hits;
+            let misses = cache.misses;
+            let total = (hits + misses).max(1);
+            snap.pool_hit_rate = hits as f64 / total as f64;
+        }
+
+        // Overlay ExpertPool admissions / evictions (P3-D1.2). Ratio
+        // answers the D2 sizing-vs-policy question, see phase8_logs/README.md.
+        if let Ok(pool_lock) = self.expert_pool.lock() {
+            if let Some(ref ep) = *pool_lock {
+                snap.pool_admissions = ep.admissions.load(Ordering::Relaxed);
+                snap.pool_evictions = ep.evictions.load(Ordering::Relaxed);
+            }
+        }
+
+        Some(snap)
     }
 
     /// Compute adaptive prefetch lookahead based on measured I/O throughput.
@@ -1438,6 +1458,13 @@ pub struct ExpertPool {
     pub layer_slots: HashMap<u32, Vec<usize>>,
     /// Free slot indices (LIFO)
     pub free_slots: Vec<usize>,
+    /// D1 counters (P3-D1.2): per-slot admission count and per-evicted-
+    /// layer eviction count. Ratio answers the D2 sizing-vs-policy
+    /// question: evictions/admissions ≈ 1.0 means pool is recycling on
+    /// every admit (sizing bug); ratio << 1 means evictions are rare
+    /// relative to admits (policy bug evicting hot experts).
+    pub admissions: AtomicU64,
+    pub evictions: AtomicU64,
 }
 
 unsafe impl Send for ExpertPool {}
@@ -1454,6 +1481,8 @@ impl ExpertPool {
             num_slots,
             layer_slots: HashMap::new(),
             free_slots,
+            admissions: AtomicU64::new(0),
+            evictions: AtomicU64::new(0),
         }
     }
 
@@ -1468,7 +1497,10 @@ impl ExpertPool {
             if let Some(slot) = self.free_slots.pop() {
                 slots.push(slot);
             } else {
-                // Pool full — evict oldest layer
+                // Pool full — evict oldest layer. Counter increment lives
+                // here (not inside release_layer) because release_layer is
+                // also called by explicit cleanup paths, which we don't
+                // want to count as pressure-driven evictions.
                 let oldest = self
                     .layer_slots
                     .keys()
@@ -1476,11 +1508,14 @@ impl ExpertPool {
                     .copied()
                     .min()
                     .unwrap_or(0);
+                self.evictions.fetch_add(1, Ordering::Relaxed);
                 self.release_layer(oldest);
                 let slot = self.free_slots.pop().expect("pool exhausted after eviction");
                 slots.push(slot);
             }
         }
+        self.admissions
+            .fetch_add(num_tensors as u64, Ordering::Relaxed);
         let offsets: Vec<usize> = slots.iter().map(|&s| s * self.slot_size).collect();
         self.layer_slots.insert(layer_idx, slots);
         offsets
