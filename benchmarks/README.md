@@ -271,3 +271,14 @@ Both expert-streaming and dense FFN-streaming share the same core architecture:
 | 2026-05-13 | OLMoE-1B-7B-0924-Instruct-Q4_K_M Q4K | Intel(R) Core(TM) Ultra 7 265U 30GB | 3.9 GB | 0.0 GB | 0.0 GB | — | 36.6 | — |
 | 2026-05-13 | OLMoE-1B-7B-0924-Instruct-Q4_K_M Q4K | Intel(R) Core(TM) Ultra 7 265U 30GB | 3.9 GB | 0.0 GB | 0.0 GB | — | 42.1 | — |
 | 2026-05-13 | OLMoE-1B-7B-0924-Instruct-Q4_K_M Q4K | Intel(R) Core(TM) Ultra 7 265U 30GB | 3.9 GB | 0.0 GB | 0.0 GB | — | 40.0 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 15.8 GB | 0.0 GB | 0.0 GB | — | 8.1 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 15.8 GB | 0.0 GB | 0.0 GB | — | 9.9 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 15.8 GB | 0.0 GB | 0.0 GB | — | 10.0 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 15.8 GB | 0.0 GB | 0.0 GB | — | 9.9 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 15.8 GB | 0.0 GB | 0.0 GB | — | 10.0 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 0.8 GB | 0.9 GB | 14.0 GB | — | 0.2 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 0.0 GB | 0.0 GB | 15.8 GB | — | 0.2 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 0.0 GB | 0.0 GB | 15.8 GB | — | 0.2 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 0.8 GB | 0.9 GB | 14.0 GB | — | 0.2 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 0.8 GB | 0.9 GB | 14.0 GB | — | 0.2 | — |
+| 2026-05-13 | gemma-4-26b-a4b-it-Q4_K_M Q8_0 | Intel(R) Core(TM) Ultra 7 265U 30GB | 0.8 GB | 0.9 GB | 14.0 GB | — | 0.2 | — |
