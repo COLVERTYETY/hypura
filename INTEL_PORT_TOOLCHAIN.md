@@ -37,10 +37,33 @@ Device ID `0x7d41` = Arrow Lake-U Xe-LPG iGPU.
 
 ```bash
 source /opt/intel/oneapi/setvars.sh
-export ONEAPI_DEVICE_SELECTOR=level_zero:0
+export ONEAPI_DEVICE_SELECTOR=level_zero:0   # SYCL runs
+export MKL_THREADING_LAYER=TBB               # CPU runs; matches mkl_tbb_thread link
 ```
 
 User must be in the `render` group to open `/dev/dri/renderD128` without root.
+
+## Backend feature split (roadmap v0.4 §5)
+
+Linux builds pick exactly one backend at compile time via mutually
+exclusive cargo features:
+
+```bash
+cargo build --release --no-default-features --features cpu    # MKL BLAS path
+cargo build --release --no-default-features --features sycl   # iGPU / Level Zero path
+```
+
+`default = ["cpu"]`. Mutual exclusion is enforced by `compile_error!` in
+`hypura-sys/src/lib.rs`. macOS ignores both features and uses Metal.
+
+## Out-of-tree build directories
+
+- `~/.local/hypura-build/llamacpp-cpu/` — stock llama.cpp with
+  `GGML_BLAS=ON -DGGML_BLAS_VENDOR=Intel10_64lp`.
+- `~/.local/hypura-build/llamacpp-sycl/` — stock llama.cpp with
+  `GGML_SYCL=ON -DGGML_SYCL_F16=ON`.
+- `~/.local/hypura-build/models/` — Gemma 3 1B Q4_K_M (Unsloth),
+  Granite-3.0 1B A400M Q4_K_M (QuantFactory).
 
 ## Verification commands
 
@@ -50,16 +73,10 @@ icpx --version
 cargo --version
 ```
 
-## Phase 0 baseline (stock llama.cpp SYCL on Gemma 3 1B Q4_K_M)
+## Phase 0 baselines
 
-| Metric | Value |
-|---|---|
-| llama.cpp commit | `66c4f9ded` (build 8701) |
-| Model | `gemma-3-1b-it-Q4_K_M.gguf` (Unsloth, 762.49 MiB, ngl=99) |
-| Prompt-eval (pp64) | 85.48 ± 21.72 tok/s |
-| Token-gen (tg128) | **10.95 ± 0.21 tok/s** (Phase 0 gate ≥ 5 ✓) |
-| Tool | `llama-bench -p 64 -n 128 -r 3`, build dir `~/.local/hypura-build/llamacpp-sycl` |
-| Notes | `ext_intel_free_memory` warning is benign; would resolve with `ZES_ENABLE_SYSMAN=1`. `llama-cli` was renamed to `llama-completion` upstream. |
+See [INTEL_PORT_BASELINE.md](INTEL_PORT_BASELINE.md) for the full v0.4
+4-cell baseline matrix (CPU + SYCL × Gemma 3 1B + Granite-3.0 1B A400M).
 
 ## Build directory
 
