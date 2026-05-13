@@ -121,6 +121,35 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
   - Same FP-noise/independent-cmake-build root cause as Phase 6 CPU
     divergence; v0.4 §10 logit-equivalence-within-noise applies.
   - Reproducible via `MODEL=...gemma-3-4b-it-Q4_K_M.gguf scripts/phase6_identity.sh ...`.
+
+### Substrate complete, Phase 8 is workload-exercise (not MVP-completion)
+
+Phases 0–7 + FP investigation + the pre-Phase-8 review-incorporation
+work produced a substrate that is functionally done. Phase 8 is no
+longer "complete the MVP"; it's "exercise the substrate against the
+workload it was built for." Phase 8 failure modes generate research
+questions for the branchpredictorMoE follow-up — they do not
+invalidate the substrate. Full framing in `../findings.md` §9.
+
+### Pre-Phase-8 results (use these as Phase 8 design inputs)
+
+- **NVMe IoPool sweet spot: N=2** on the dev NVMe (O_DIRECT, 50 MB
+  random preads saturate at ~5.2 GB/s; hypura's M1 Max default N=4
+  is wasteful). See `findings.md` §5.5.1 and
+  `scripts/nvme_iopool_sweep.{c,sh}`.
+- **SYCL MoE on Arrow Lake: works for Mixtral-shape** (8 experts
+  top-2, 33 layers offloaded, ~1.02 tok/s, no kernel assert). The
+  earlier GraniteMoE assert was shape-specific. Phase 8 may proceed
+  dual-track (CPU + SYCL); Gemma 4 26B-A4B specifically remains
+  empirically unconfirmed. See `findings.md` §9.1.
+- **Deviation-discipline contract**: any Phase 8 perf change must be
+  reachable via env var with the upstream behavior as default, so
+  every measurement reports two numbers (upstream baseline vs
+  deviation). Scaffold in `src/config.rs::IntelDeviations`. Env
+  knobs: `HYPURA_PLACEMENT_MODEL`, `HYPURA_IOPOOL_WORKERS`,
+  `HYPURA_KV_PINNING`. When any is set to a non-default,
+  `hypura` emits a startup tracing warning so measurement runs
+  are never silently using deviations.
 - Phase 8 (expert streaming + custom SYCL USM buft): pending.
 
 ### Production blockers for SYCL serve
