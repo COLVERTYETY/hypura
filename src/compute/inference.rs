@@ -1154,6 +1154,10 @@ pub fn generate_with_nvme_scheduling(
     // Snapshot counters *before* stop_io_pool drops the IoPool — once
     // dropped, snapshot() returns None.
     let streaming_snapshot = prefetch_state.streaming_summary();
+    let snapshot_avg_tps = {
+        let elapsed = gen_start.elapsed().as_secs_f64();
+        if elapsed > 0.0 { n_generated as f64 / elapsed } else { 0.0 }
+    };
 
     // Emergency snapshot to phase8_logs/_emergency_streaming.json so the
     // counters survive teardown crashes (e.g. the §5.2-style segfault
@@ -1161,9 +1165,24 @@ pub fn generate_with_nvme_scheduling(
     // the C++ destructor cascade; bench.rs writes the full ledger entry
     // if we make it back, but if not, this preserves the diagnosis data.
     if let Some(ref s) = streaming_snapshot {
-        if let Ok(json) = serde_json::to_string_pretty(s) {
+        let payload = serde_json::json!({
+            "tok_per_sec": snapshot_avg_tps,
+            "tokens_generated": n_generated,
+            "prompt_eval_ms": prompt_ms,
+            "streaming": s,
+        });
+        if let Ok(json) = serde_json::to_string_pretty(&payload) {
             let _ = std::fs::create_dir_all("phase8_logs");
             let _ = std::fs::write("phase8_logs/_emergency_streaming.json", &json);
+            // If a label is set, also drop a per-run copy so the matrix
+            // doesn't lose data when teardown crashes.
+            if let Ok(label) = std::env::var("HYPURA_PHASE8_LABEL") {
+                let path = format!("phase8_logs/{label}.emergency.json");
+                if let Some(parent) = std::path::Path::new(&path).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&path, &json);
+            }
             tracing::info!(
                 "emergency streaming snapshot written: phase8_logs/_emergency_streaming.json"
             );

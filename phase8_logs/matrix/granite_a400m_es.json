@@ -1,0 +1,35 @@
+{
+  "timestamp": "2026-05-13T21:13:56.207770291+00:00",
+  "model": {
+    "name": "granite-3.0-1b-a400m-instruct-Q4_K_M",
+    "architecture": "granitemoe",
+    "params": "1.3B",
+    "quant": "Q4K",
+    "size_gb": 0.7637848481535912
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 0.7637848481535912,
+    "ram_gb": 0.0,
+    "nvme_gb": 0.0
+  },
+  "config": {
+    "context": 1024,
+    "max_tokens": 32,
+    "prompt": "Write a short paragraph about artificial intelligence.",
+    "n_gpu_layers": 25
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 62.788717999999996,
+    "tok_per_sec": 101.55840870363687,
+    "tokens_generated": 32,
+    "wall_time_ms": 1181.219735
+  },
+  "speedup": null
+}
