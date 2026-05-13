@@ -54,9 +54,12 @@ cargo --version
 
 | Metric | Value |
 |---|---|
-| llama.cpp commit | TBD |
-| Decode tok/s (median of 5) | TBD |
-| Prompt | TBD |
+| llama.cpp commit | `66c4f9ded` (build 8701) |
+| Model | `gemma-3-1b-it-Q4_K_M.gguf` (Unsloth, 762.49 MiB, ngl=99) |
+| Prompt-eval (pp64) | 85.48 ± 21.72 tok/s |
+| Token-gen (tg128) | **10.95 ± 0.21 tok/s** (Phase 0 gate ≥ 5 ✓) |
+| Tool | `llama-bench -p 64 -n 128 -r 3`, build dir `~/.local/hypura-build/llamacpp-sycl` |
+| Notes | `ext_intel_free_memory` warning is benign; would resolve with `ZES_ENABLE_SYSMAN=1`. `llama-cli` was renamed to `llama-completion` upstream. |
 
 ## Build directory
 
