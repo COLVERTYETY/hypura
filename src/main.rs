@@ -82,6 +82,11 @@ enum Commands {
         /// Prompt text
         #[arg(long)]
         prompt: Option<String>,
+        /// Construct a synthetic prompt of approximately N tokens by
+        /// repeating a base phrase. Mutually exclusive with --prompt.
+        /// Used by the prefill/decode sweep matrix (findings.md §15).
+        #[arg(long)]
+        prompt_tokens: Option<u32>,
         /// Force unsafe operations (e.g. baseline with model larger than RAM)
         #[arg(long)]
         force: bool,
@@ -203,8 +208,9 @@ fn main() -> anyhow::Result<()> {
             context,
             max_tokens,
             prompt,
+            prompt_tokens,
             force,
-        } => cli::bench::run(&model, baseline, context, max_tokens, prompt.as_deref(), force),
+        } => cli::bench::run(&model, baseline, context, max_tokens, prompt.as_deref(), prompt_tokens, force),
         Commands::Inspect { model, tensors } => cli::inspect::run(&model, tensors),
         Commands::Iobench { model, read_gb } => cli::iobench::run(&model, read_gb),
         Commands::Optimize { model } => cli::optimize::run(&model),

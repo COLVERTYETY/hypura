@@ -23,10 +23,21 @@ pub fn run(
     context: u32,
     max_tokens: u32,
     prompt: Option<&str>,
+    prompt_tokens: Option<u32>,
     force: bool,
 ) -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(run_async(model_path, baseline, context, max_tokens, prompt, force))
+    rt.block_on(run_async(model_path, baseline, context, max_tokens, prompt, prompt_tokens, force))
+}
+
+/// Construct a synthetic prompt of approximately `target_tokens` tokens
+/// by repeating a base phrase. The base tokenises to ~12 tokens with
+/// most BPE vocabs (varies by model); the actual `prompt_tokens` from
+/// the bench JSON is the authoritative count.
+fn synthesise_prompt(target_tokens: u32) -> String {
+    let base = "The quick brown fox jumps over the lazy dog. ";
+    let repeats = (target_tokens as usize + 11) / 12;
+    base.repeat(repeats.max(1))
 }
 
 async fn run_async(
@@ -35,12 +46,21 @@ async fn run_async(
     context: u32,
     max_tokens: u32,
     prompt: Option<&str>,
+    prompt_tokens: Option<u32>,
     force: bool,
 ) -> anyhow::Result<()> {
     let path = Path::new(model_path);
     anyhow::ensure!(path.exists(), "Model file not found: {model_path}");
 
-    let prompt_text = prompt.unwrap_or(DEFAULT_PROMPT);
+    let synthesised;
+    let prompt_text = match (prompt, prompt_tokens) {
+        (Some(p), _) => p,
+        (None, Some(n)) => {
+            synthesised = synthesise_prompt(n);
+            &synthesised
+        }
+        (None, None) => DEFAULT_PROMPT,
+    };
 
     // Load hardware profile
     let hardware = match profiler::load_cached_profile()? {
@@ -258,6 +278,7 @@ async fn run_async(
         },
         baseline: baseline_result.as_ref().map(|(r, wall)| RunResult {
             prompt_eval_ms: r.prompt_eval_ms,
+            prompt_tokens: r.prompt_tokens,
             tok_per_sec: r.tok_per_sec_avg,
             tokens_generated: r.tokens_generated,
             wall_time_ms: *wall,
@@ -265,6 +286,7 @@ async fn run_async(
         }),
         hypura: RunResult {
             prompt_eval_ms: hypura_result.prompt_eval_ms,
+            prompt_tokens: hypura_result.prompt_tokens,
             tok_per_sec: hypura_result.tok_per_sec_avg,
             tokens_generated: hypura_result.tokens_generated,
             wall_time_ms: hypura_wall_ms,
@@ -390,6 +412,10 @@ struct BenchConfig {
 #[derive(Serialize, Deserialize)]
 struct RunResult {
     prompt_eval_ms: f64,
+    /// Actual prompt token count from the tokenizer (post-tokenisation,
+    /// not the synthesised text length). Needed to compute prefill tok/s.
+    #[serde(default)]
+    prompt_tokens: u32,
     tok_per_sec: f64,
     tokens_generated: u32,
     wall_time_ms: f64,
