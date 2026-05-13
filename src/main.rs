@@ -117,6 +117,17 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // Intel-port deviation flags. Default = upstream-faithful. Phase 8
+    // measurements set HYPURA_PLACEMENT_MODEL / HYPURA_IOPOOL_WORKERS /
+    // HYPURA_KV_PINNING to compare upstream vs Intel-specific behavior.
+    let deviations = hypura::config::IntelDeviations::from_env();
+    if deviations.has_deviations() {
+        tracing::warn!("running with Intel-port deviations: {:?}", deviations);
+    }
+    // TODO(phase8): thread `deviations` into the placement solver, IoPool,
+    // and KV-cache setup as those subsystems gain the Intel* code paths.
+    let _ = deviations;
+
     let cli = Cli::parse();
 
     match cli.command {

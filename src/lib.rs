@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod compute;
+pub mod config;
 pub mod io;
 pub mod model;
 pub mod profiler;
