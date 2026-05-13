@@ -135,7 +135,22 @@ fn compute_tier_capacities(
     metadata: &ModelMetadata,
     context_length: u32,
 ) -> TierCapacities {
-    let total_ram = hw.memory.total_bytes;
+    // Intel-port deviation: HYPURA_MEMORY_BUDGET_GB caps the apparent
+    // total RAM so the solver behaves as if running on a smaller box.
+    // Lets us force expert-streaming on a 32-GB dev box for models that
+    // would otherwise be FullResident. None = upstream-faithful.
+    let total_ram = match crate::config::IntelDeviations::from_env().memory_budget_bytes {
+        Some(cap) => {
+            let capped = hw.memory.total_bytes.min(cap);
+            tracing::info!(
+                "HYPURA_MEMORY_BUDGET_GB active: capping placement RAM at {:.1} GB (real {:.1} GB)",
+                capped as f64 / (1u64 << 30) as f64,
+                hw.memory.total_bytes as f64 / (1u64 << 30) as f64,
+            );
+            capped
+        }
+        None => hw.memory.total_bytes,
+    };
     let usable = total_ram.saturating_sub(OS_OVERHEAD);
 
     let gpu_max = hw.gpu.as_ref().map_or(0, |g| g.vram_bytes);

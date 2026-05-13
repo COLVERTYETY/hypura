@@ -54,6 +54,15 @@ pub struct IntelDeviations {
     /// exists for sweeps and for explicit upstream-N=4 comparison runs.
     /// Override via `HYPURA_IOPOOL_WORKERS=<N>`.
     pub iopool_workers: Option<usize>,
+    /// Optional cap on placement-solver RAM. `None` = upstream-faithful
+    /// (use full `hw.memory.total_bytes`). Setting `Some(N_bytes)` makes
+    /// the solver behave as if the box has at most N bytes of RAM,
+    /// which forces models that would otherwise fit FullResident into
+    /// ExpertStreaming / DenseFfnStreaming — letting us exercise the
+    /// streaming machinery on a 32-GB dev box against models that
+    /// would only "need" streaming on a 16-GB-class laptop deployment.
+    /// Override via `HYPURA_MEMORY_BUDGET_GB=<float>`.
+    pub memory_budget_bytes: Option<u64>,
     pub kv_pinning_policy: KvPinningPolicy,
 }
 
@@ -63,6 +72,7 @@ impl Default for IntelDeviations {
         Self {
             placement_cost_model: PlacementCostModel::UpstreamApple,
             iopool_workers: None,
+            memory_budget_bytes: None,
             kv_pinning_policy: KvPinningPolicy::UpstreamHeuristic,
         }
     }
@@ -75,6 +85,7 @@ impl IntelDeviations {
     /// Recognized variables:
     /// - `HYPURA_PLACEMENT_MODEL` ∈ {`upstream`, `apple`, `intel_uma`}
     /// - `HYPURA_IOPOOL_WORKERS` = unsigned integer ≥ 1
+    /// - `HYPURA_MEMORY_BUDGET_GB` = positive float (RAM cap in GiB)
     /// - `HYPURA_KV_PINNING`   ∈ {`upstream`, `intel_layerwise`}
     pub fn from_env() -> Self {
         let mut cfg = Self::default();
@@ -97,6 +108,17 @@ impl IntelDeviations {
                 Ok(n) if n >= 1 => cfg.iopool_workers = Some(n),
                 _ => tracing::warn!(
                     "HYPURA_IOPOOL_WORKERS={v:?} not a positive integer; falling back to upstream-adaptive"
+                ),
+            }
+        }
+
+        if let Ok(v) = env::var("HYPURA_MEMORY_BUDGET_GB") {
+            match v.parse::<f64>() {
+                Ok(gb) if gb > 0.0 => {
+                    cfg.memory_budget_bytes = Some((gb * (1u64 << 30) as f64) as u64);
+                }
+                _ => tracing::warn!(
+                    "HYPURA_MEMORY_BUDGET_GB={v:?} not a positive float; ignoring"
                 ),
             }
         }
@@ -125,6 +147,7 @@ impl IntelDeviations {
     pub fn has_deviations(&self) -> bool {
         self.placement_cost_model != PlacementCostModel::UpstreamApple
             || self.iopool_workers.is_some()
+            || self.memory_budget_bytes.is_some()
             || self.kv_pinning_policy != KvPinningPolicy::UpstreamHeuristic
     }
 }

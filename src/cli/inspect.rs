@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use hypura::model::{gguf::GgufFile, metadata::ModelMetadata, tensor_role::TensorRole};
+use hypura::profiler;
+use hypura::scheduler::placement::{compute_placement_with_context, summarize_placement};
 
 use super::fmt_util::{format_bytes, format_params};
 
@@ -49,6 +51,46 @@ fn inspect_gguf(path: &Path, show_tensors: bool) -> anyhow::Result<()> {
         gguf.total_tensor_bytes() as f64 / (1u64 << 30) as f64
     );
     println!("  Tensors: {}", gguf.tensors.len());
+
+    // Surface the placement-solver decision so HYPURA_MEMORY_BUDGET_GB
+    // can be visually confirmed to push us into ExpertStreaming /
+    // DenseFfnStreaming as intended.
+    match profiler::load_cached_profile()? {
+        Some(hardware) if !profiler::is_profile_stale(&hardware) => {
+            if let Ok(plan) = compute_placement_with_context(&gguf, &hardware, 4096) {
+                let summary = summarize_placement(&plan.tier_assignments, &gguf.tensors);
+                println!();
+                println!("  Placement plan (context=4096):");
+                println!("    Mode:       {:?}", plan.inference_mode);
+                println!("    Experience: {}", plan.experience_tier.label());
+                if summary.total_gpu_bytes > 0 {
+                    println!(
+                        "    GPU:        {} ({} layers)",
+                        format_bytes(summary.total_gpu_bytes),
+                        summary.layers_on_gpu
+                    );
+                }
+                if summary.total_ram_bytes > 0 {
+                    println!(
+                        "    RAM:        {} ({} layers)",
+                        format_bytes(summary.total_ram_bytes),
+                        summary.layers_in_ram
+                    );
+                }
+                if summary.total_nvme_bytes > 0 {
+                    println!(
+                        "    NVMe:       {} ({} layers)",
+                        format_bytes(summary.total_nvme_bytes),
+                        summary.layers_on_nvme
+                    );
+                }
+            }
+        }
+        _ => {
+            println!();
+            println!("  (no hardware profile cached; run `hypura profile` to see placement plan)");
+        }
+    }
 
     if show_tensors {
         println!();
