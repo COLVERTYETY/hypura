@@ -24,8 +24,8 @@ pub fn run_full_profile() -> anyhow::Result<HardwareProfile> {
     tracing::info!("Profiling storage...");
     let storage = storage::profile_storage()?;
 
-    let total_cores = cpu::sysctl_u32("hw.ncpu").unwrap_or(1);
-    let machine_model = cpu::sysctl_string("hw.model").unwrap_or_else(|_| "Unknown".into());
+    let total_cores = cpu::total_logical_cores();
+    let machine_model = cpu::machine_model();
 
     let system = SystemInfo {
         os: format!("{} {}", std::env::consts::OS, os_version()),

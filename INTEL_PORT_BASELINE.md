@@ -143,6 +143,52 @@ Self-consistency: 3 hypura SYCL runs are byte-identical.
   ordering between dlopen'd `libsycl.so` and the dlclose path. Cosmetic
   for inference correctness; will need investigation before Phase 8.
 
+## Phase 4 result — I/O path (roadmap v0.4 §8)
+
+Synthetic 5 GB pread-streaming test with `posix_fadvise(POSIX_FADV_DONTNEED)`
+after each block:
+
+| Metric | Value |
+|---|---|
+| Bytes read (4 MB blocks) | 5,368,709,120 |
+| CRC32 of streamed bytes | `0xcdd14f66` |
+| CRC32 of reference single-pass on fresh fd | `0xcdd14f66` |
+| CRC match | YES |
+| `/proc/meminfo Cached` before / after | 13,027,324 kB / 11,385,680 kB |
+| Cached delta | **-1,603 MB** (page cache shrank, eviction working) |
+
+Gate met: bytes are correct and the DONTNEED hint actually evicts pages.
+
+## Phase 5 result — profiler port (roadmap v0.4 §9)
+
+`hypura profile` on the 265U after the Linux profiler port:
+
+```
+  System
+    Machine:     21R2S3K400 (linux unknown x86_64)
+    CPU:         Intel(R) Core(TM) Ultra 7 265U (4P + 10E cores)
+  Memory
+    Total:       30.8 GB
+    Available:   22.4 GB
+    Bandwidth:   26.3 GB/s
+  GPU (Sycl)
+    Name:        Intel(R) Graphics [0x7d41]
+    VRAM:        28.5 GB
+    Bandwidth:   90.0 GB/s
+    FP16:        2.5 TFLOPS
+  Storage (/)
+    Type:        NvmePcie
+    Capacity:    928.2 GB
+    Sequential:  1.9 GB/s (peak @ 64.0 KB blocks)
+    Random 4K:   18,869 IOPS
+```
+
+CPU model from `/proc/cpuinfo`, P/E split from
+`/sys/devices/cpu_core/cpus` + `/sys/devices/cpu_atom/cpus`, machine
+model from `/sys/class/dmi/id/product_name`. AVX2 / AVX-512 detected
+from the cpuinfo `flags` line (no AVX-512 on Arrow Lake, as documented
+in roadmap v0.4 §0).
+
 ### What was *not* done in Phase 3
 
 The roadmap §7 prescription of porting `hypura_buft.c` to

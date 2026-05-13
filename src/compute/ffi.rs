@@ -51,6 +51,11 @@ impl LlamaBackend {
 
 impl Drop for LlamaBackend {
     fn drop(&mut self) {
+        // Same Linux+SYCL teardown workaround: don't tear down the
+        // backend at all on SYCL; let process exit reclaim.
+        if cfg!(target_os = "linux") && cfg!(feature = "sycl") {
+            return;
+        }
         unsafe { hypura_sys::llama_backend_free() }
     }
 }
@@ -214,6 +219,11 @@ impl LlamaModel {
 
 impl Drop for LlamaModel {
     fn drop(&mut self) {
+        // Same Linux+SYCL teardown workaround as LlamaContext: skip the
+        // free path that triggers heap corruption on Arrow Lake-U.
+        if cfg!(target_os = "linux") && cfg!(feature = "sycl") {
+            return;
+        }
         if !self.ptr.is_null() {
             unsafe { hypura_sys::llama_model_free(self.ptr) }
         }
@@ -330,9 +340,21 @@ impl LlamaContext {
 
 impl Drop for LlamaContext {
     fn drop(&mut self) {
-        if !self.ptr.is_null() {
-            unsafe { hypura_sys::llama_free(self.ptr) }
+        if self.ptr.is_null() {
+            return;
         }
+        // Linux+SYCL workaround: libllama's ggml_backend_sched_free hits a
+        // glibc heap-corruption abort on Arrow Lake-U (Intel SYCL backend +
+        // ggml-sycl from llama.cpp 66c4f9ded). Stock llama-simple does not
+        // exhibit it. Generation completes correctly; only teardown
+        // corrupts. Until root-caused upstream, deliberately leak the
+        // context on this configuration — the kernel reclaims at exit and
+        // CLI / batch usage is fine. The `serve` subcommand will need a
+        // real fix before going to production on SYCL.
+        if cfg!(target_os = "linux") && cfg!(feature = "sycl") {
+            return;
+        }
+        unsafe { hypura_sys::llama_free(self.ptr) }
     }
 }
 

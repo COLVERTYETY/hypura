@@ -89,7 +89,25 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
   libs (required for SYCL kernel registry). Known issue: SIGSEGV at
   process teardown (cosmetic, generation completes first). Custom buft
   USM port is deferred to Phase 8 where it actually matters.
+- Phase 4 (I/O port verification): done. 5 GB streaming pread +
+  posix_fadvise(DONTNEED) test shows CRC match vs reference and a net
+  decrease in /proc/meminfo Cached.
+- Phase 5 (profiler port): done. `hypura profile` reports CPU model
+  via /proc/cpuinfo, P/E core split via /sys/devices/cpu_core, machine
+  model via /sys/class/dmi/id/product_name. AVX2/AVX-512 flags detected
+  from cpuinfo.
+- Phase 6 (formal Gemma 3 1B identity matrix on both backends): pending.
 - Phase 8 (expert streaming + custom SYCL USM buft): pending.
+
+### Known issues
+
+- SYCL+Linux: `LlamaContext`/`LlamaModel`/`LlamaBackend` Drop impls are
+  no-ops on `cfg(feature = "sycl")` because `ggml_backend_sched_free`
+  triggers a glibc heap-corruption abort during teardown on Arrow
+  Lake-U. Generation completes correctly; process exits cleanly via
+  the kernel reclaiming at exit. Must be root-caused before the `serve`
+  subcommand can run on SYCL (long-running processes will leak each
+  load).
 
 When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
 `export MKL_THREADING_LAYER=TBB` first.

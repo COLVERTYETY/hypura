@@ -1148,13 +1148,30 @@ fn total_physical_memory() -> u64 {
 }
 
 fn num_performance_cores() -> i32 {
-    crate::profiler::cpu::sysctl_u32("hw.perflevel0.logicalcpu")
-        .map(|n| n as i32)
-        .unwrap_or_else(|_| {
-            std::thread::available_parallelism()
-                .map(|n| (n.get() / 2).max(1) as i32)
-                .unwrap_or(4)
-        })
+    // macOS exposes the P-core count via sysctl; Linux uses the hybrid
+    // P/E split detected from /sys/devices/cpu_core. Falls back to half
+    // of logical cores when neither source is available.
+    #[cfg(target_os = "macos")]
+    {
+        crate::profiler::cpu::sysctl_u32("hw.perflevel0.logicalcpu")
+            .map(|n| n as i32)
+            .unwrap_or_else(|_| {
+                std::thread::available_parallelism()
+                    .map(|n| (n.get() / 2).max(1) as i32)
+                    .unwrap_or(4)
+            })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // profile_cpu's hybrid detection is the source of truth on Linux.
+        crate::profiler::cpu::profile_cpu()
+            .map(|cpu| cpu.cores_performance as i32)
+            .unwrap_or_else(|_| {
+                std::thread::available_parallelism()
+                    .map(|n| (n.get() / 2).max(1) as i32)
+                    .unwrap_or(4)
+            })
+    }
 }
 
 #[cfg(test)]
