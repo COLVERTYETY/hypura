@@ -79,6 +79,7 @@ entries in [`phase8_logs/matrix/`](phase8_logs/matrix/).
 | Granite 3.0 1B A400M (32 experts) | 0.8 GB | FullResident | **101.6** | — | Sparse activation lets it fit easily |
 | Gemma 3 4B Q4 | 2.4 GB | FullResident | **14.3** | — | All on CPU |
 | Gemma 4 26B-A4B Q4 (b=16 GB) | 15.8 GB | SparseMoeMmap | **8.4** | — | 6% activation rate; mmap + OS page cache |
+| OLMoE-1B-7B Q4 (b=16 GB) | 3.9 GB | SparseMoeMmap | **39.6 ±2.3** | — | 64 experts × top-8 (12.5% activation); 3-run σ |
 | Mixtral 8x7B Q3 (b=16 GB) | 21.0 GB | ExpertStreaming | **3.58 ±0.05** | 99.6% | 3-run σ; warmup token ~2 s, sustained ~280 ms |
 
 **Key takeaway:** For models that fit in memory, Hypura adds zero overhead. For models that don't fit, Hypura is the difference between "runs" and "crashes." Expert-streaming on Mixtral achieves usable interactive speeds by keeping only non-expert tensors on GPU and exploiting MoE sparsity (only 2/8 experts fire per token). Dense FFN-streaming extends this to non-MoE models like Llama 70B. Pool sizes and prefetch depth scale automatically with available memory.
