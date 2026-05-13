@@ -33,23 +33,34 @@ const APPLE_SILICON_SPECS: &[AppleSiliconSpec] = &[
 ];
 
 pub fn profile_gpu() -> anyhow::Result<Option<GpuProfile>> {
-    let (name, vram_bytes) = match query_metal_device() {
+    // Pick which ggml backend to probe based on the build feature.
+    // macOS always probes Metal; Linux+sycl probes SYCL; Linux+cpu has no GPU.
+    let (backend_filter, backend_tag): (&[&str], GpuBackend) = if cfg!(target_os = "macos") {
+        (&["MTL", "Metal"], GpuBackend::Metal)
+    } else if cfg!(feature = "sycl") {
+        (&["SYCL"], GpuBackend::Sycl)
+    } else {
+        return Ok(None);
+    };
+
+    let (name, vram_bytes) = match query_ggml_device(backend_filter) {
         Ok(v) => v,
         Err(e) => {
-            tracing::debug!("No Metal GPU detected: {e}");
+            tracing::debug!("No GPU detected for backends {backend_filter:?}: {e}");
             return Ok(None);
         }
     };
 
-    let (bandwidth, tflops) = match lookup_apple_silicon(&name) {
-        Some(spec) => (
-            (spec.bandwidth_gb_s * 1e9) as u64,
-            spec.fp16_tflops,
-        ),
-        None => {
-            tracing::warn!("Unknown GPU '{name}', using conservative estimates");
-            (68_250_000_000u64, 2.6)
-        }
+    let (bandwidth, tflops) = match backend_tag {
+        GpuBackend::Metal => match lookup_apple_silicon(&name) {
+            Some(spec) => ((spec.bandwidth_gb_s * 1e9) as u64, spec.fp16_tflops),
+            None => {
+                tracing::warn!("Unknown Apple GPU '{name}', using conservative estimates");
+                (68_250_000_000u64, 2.6)
+            }
+        },
+        GpuBackend::Sycl => intel_igpu_estimates(&name),
+        _ => (68_250_000_000u64, 2.6),
     };
 
     Ok(Some(GpuProfile {
@@ -57,17 +68,37 @@ pub fn profile_gpu() -> anyhow::Result<Option<GpuProfile>> {
         vram_bytes,
         bandwidth_bytes_per_sec: bandwidth,
         fp16_tflops: tflops,
-        backend: GpuBackend::Metal,
+        backend: backend_tag,
     }))
 }
 
-fn query_metal_device() -> anyhow::Result<(String, u64)> {
+/// Bandwidth + FP16-TFLOPS estimates for known Intel iGPUs. Conservative
+/// defaults for unknown silicon. Intel iGPUs share the system memory bus
+/// so vram_bytes from ggml's device_memory query already reflects available
+/// LPDDR5X bandwidth; what we estimate here is peak theoretical compute and
+/// effective memory bandwidth (typically lower than DRAM peak due to
+/// contention with CPU).
+fn intel_igpu_estimates(name: &str) -> (u64, f64) {
+    // Arrow Lake-U Xe-LPG: 64 EUs, ~135 GB/s LPDDR5X (effective ~80-100
+    // GB/s under contention), ~2-3 TFLOPS FP16. Lunar Lake Xe2 is similar.
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("arrow lake") || lower.contains("lunar lake")
+        || lower.contains("xe-lpg") || lower.contains("[0x7d41]")
+        || lower.contains("[0x64a0]")
+    {
+        return (90_000_000_000u64, 2.5);
+    }
+    // Meteor Lake / Raptor Lake / Alder Lake iGPUs: similar order of magnitude.
+    tracing::warn!("Unknown Intel iGPU '{name}', using conservative LPDDR5X estimates");
+    (60_000_000_000u64, 1.5)
+}
+
+fn query_ggml_device(name_substrings: &[&str]) -> anyhow::Result<(String, u64)> {
     unsafe {
         hypura_sys::llama_backend_init();
     }
 
     let result = (|| -> anyhow::Result<(String, u64)> {
-        // The Metal backend registers as "MTL", not "Metal"
         let reg_count = unsafe { hypura_sys::ggml_backend_reg_count() };
         let mut reg = std::ptr::null_mut();
 
@@ -79,24 +110,28 @@ fn query_metal_device() -> anyhow::Result<(String, u64)> {
             let name_ptr = unsafe { hypura_sys::ggml_backend_reg_name(r) };
             if !name_ptr.is_null() {
                 let name = unsafe { CStr::from_ptr(name_ptr) }.to_string_lossy();
-                if name.contains("MTL") || name.contains("Metal") {
+                if name_substrings.iter().any(|s| name.contains(s)) {
                     reg = r;
                     break;
                 }
             }
         }
-        anyhow::ensure!(!reg.is_null(), "Metal backend not found");
+        anyhow::ensure!(
+            !reg.is_null(),
+            "no ggml backend matching {:?} found",
+            name_substrings
+        );
 
         let dev_count = unsafe { hypura_sys::ggml_backend_reg_dev_count(reg) };
-        anyhow::ensure!(dev_count > 0, "No Metal devices found");
+        anyhow::ensure!(dev_count > 0, "no devices found for matching backend");
 
         let device = unsafe { hypura_sys::ggml_backend_reg_dev_get(reg, 0) };
-        anyhow::ensure!(!device.is_null(), "Metal device is null");
+        anyhow::ensure!(!device.is_null(), "device is null");
 
         // Get device description (GPU name)
         let desc_ptr = unsafe { hypura_sys::ggml_backend_dev_description(device) };
         let name = if desc_ptr.is_null() {
-            "Unknown Metal GPU".to_string()
+            "Unknown GPU".to_string()
         } else {
             unsafe { CStr::from_ptr(desc_ptr) }.to_string_lossy().to_string()
         };

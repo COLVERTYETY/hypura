@@ -19,9 +19,19 @@ fn main() {
     let linux_cpu = is_linux && feat_cpu && !feat_sycl;
     let linux_sycl = is_linux && feat_sycl && !feat_cpu;
 
-    // Build llama.cpp via cmake
+    // Build llama.cpp via cmake. On Linux+SYCL we MUST build shared libs:
+    // ggml-sycl embeds SPIR-V device kernel images that SYCL's runtime only
+    // discovers when loaded from a .so. Static linking ends in a NULL deref
+    // inside ProgramManager::getDeviceKernelInfo at first kernel dispatch.
+    let shared_libs = if is_macos {
+        "OFF"
+    } else {
+        // Linux: shared libs for both cpu and sycl, for consistency and so
+        // the SYCL device-kernel registry works.
+        "ON"
+    };
     let mut cfg = cmake::Config::new(&llama_dir);
-    cfg.define("BUILD_SHARED_LIBS", "OFF")
+    cfg.define("BUILD_SHARED_LIBS", shared_libs)
         .define("LLAMA_BUILD_TESTS", "OFF")
         .define("LLAMA_BUILD_EXAMPLES", "OFF")
         .define("LLAMA_BUILD_SERVER", "OFF")
@@ -52,10 +62,21 @@ fn main() {
     let lib_dir = dst.join("lib");
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-link-lib=static=llama");
-    println!("cargo:rustc-link-lib=static=ggml");
-    println!("cargo:rustc-link-lib=static=ggml-base");
-    println!("cargo:rustc-link-lib=static=ggml-cpu");
+
+    // Link kind for the ggml/llama libs depends on shared_libs above.
+    let ggml_kind = if is_macos { "static" } else { "dylib" };
+    if !is_macos {
+        // Export the lib dir so the top-level crate's build.rs can add it
+        // to the bin's RPATH via rustc-link-arg-bins. rustc-link-arg from a
+        // sys crate doesn't propagate to a sibling bin's link line.
+        // Exposed to dependents as DEP_LLAMA_LIB_PATH (because Cargo.toml
+        // declares `links = "llama"`).
+        println!("cargo:lib-path={}", lib_dir.display());
+    }
+    println!("cargo:rustc-link-lib={ggml_kind}=llama");
+    println!("cargo:rustc-link-lib={ggml_kind}=ggml");
+    println!("cargo:rustc-link-lib={ggml_kind}=ggml-base");
+    println!("cargo:rustc-link-lib={ggml_kind}=ggml-cpu");
 
     if is_macos {
         println!("cargo:rustc-link-lib=static=ggml-metal");
@@ -76,15 +97,18 @@ fn main() {
         }
 
         if linux_sycl {
-            // SYCL backend: ggml-sycl + Level Zero + oneDNN.
-            println!("cargo:rustc-link-lib=static=ggml-sycl");
+            // SYCL backend: linked dynamically (see shared_libs above).
+            // libggml-sycl.so brings its own NEEDED entries for libsycl,
+            // libOpenCL, libze_loader, libdnnl — but explicit link keeps
+            // them retained for the binary's DT_NEEDED.
+            println!("cargo:rustc-link-lib=dylib=ggml-sycl");
             println!("cargo:rustc-link-lib=dylib=sycl");
             println!("cargo:rustc-link-lib=dylib=OpenCL");
             println!("cargo:rustc-link-lib=dylib=ze_loader");
             println!("cargo:rustc-link-lib=dylib=dnnl");
         } else {
             // CPU + MKL BLAS backend (roadmap v0.4 §5/§6).
-            println!("cargo:rustc-link-lib=static=ggml-blas");
+            println!("cargo:rustc-link-lib=dylib=ggml-blas");
         }
 
         // MKL link group itself (mkl_intel_ilp64 / mkl_tbb_thread / mkl_core)

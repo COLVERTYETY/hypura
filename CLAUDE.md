@@ -83,7 +83,13 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
 - Phase 2 (CPU buffer-type integration): done. Real `hypura_buft.c` is
   live on Linux CPU; Gemma 3 1B Q4 greedy output is byte-identical to
   stock `llama.cpp` CPU.
-- Phase 3 (SYCL buffer-type integration): pending.
+- Phase 3 (SYCL backend functional, full-resident only): done. Profiler
+  detects Arrow Lake iGPU; placement assigns all layers to iGPU; greedy
+  output byte-identical to stock SYCL. Linux now builds ggml as shared
+  libs (required for SYCL kernel registry). Known issue: SIGSEGV at
+  process teardown (cosmetic, generation completes first). Custom buft
+  USM port is deferred to Phase 8 where it actually matters.
+- Phase 8 (expert streaming + custom SYCL USM buft): pending.
 
 When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
 `export MKL_THREADING_LAYER=TBB` first.

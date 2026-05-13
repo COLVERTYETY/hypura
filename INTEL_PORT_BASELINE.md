@@ -100,6 +100,60 @@ by default while hypura's inference path follows llama.cpp's default
 thread heuristic; not a fair side-by-side. Phase 6 will redo this under
 matched thread settings.
 
+## Phase 3 result — hypura SYCL backend identity (roadmap v0.4 §7)
+
+Full-resident Gemma 3 1B Q4_K_M, greedy decode (`--temperature 0`, n=32),
+hypura `intel-port` SYCL build vs stock `llama-simple` SYCL build
+(both at llama.cpp commit `66c4f9ded`, both `-ngl 27`).
+
+Prompt: `"The capital of France is"`
+
+Both runtimes produce the byte-identical 32-token continuation:
+
+```
+ Paris.
+
+The largest city in France is Marseille.
+
+The most popular language in France is French.
+
+The French countryside is known for its beautiful landscapes.
+```
+
+Note: this differs from the CPU continuation ("Tokyo" not "Marseille")
+because SYCL forward pass is computed in fp16 with iGPU-side rounding,
+not bit-exact with CPU. Within-backend identity is what matters.
+
+Self-consistency: 3 hypura SYCL runs are byte-identical.
+
+### Phase 3 gate status
+
+- ggml-sycl loaded dynamically (`libggml-sycl.so` resolved via embedded
+  DT_RPATH), so SYCL kernel registry works: yes.
+- Profiler detects Intel iGPU as `level_zero:gpu:0` and reports
+  `Intel(R) Graphics [0x7d41]` with ~28 GB free: yes.
+- Placement solver routes all 26 repeating layers + output to iGPU on
+  a full-resident model: yes.
+- Forward pass runs end-to-end through stock llama.cpp SYCL backend
+  (no custom-buft USM port required for full-resident models — only
+  needed in Phase 8 expert-streaming): yes.
+- Greedy output matches stock SYCL byte-for-byte: yes.
+- **Known issue:** process exits with SIGSEGV after generation completes
+  (teardown only; output is fully written). Likely SYCL static-destructor
+  ordering between dlopen'd `libsycl.so` and the dlclose path. Cosmetic
+  for inference correctness; will need investigation before Phase 8.
+
+### What was *not* done in Phase 3
+
+The roadmap §7 prescription of porting `hypura_buft.c` to
+`sycl::malloc_device` / `sycl::malloc_host` USM was deferred. The
+empirical answer: the custom buffer type is only handed tensors that
+the placement solver assigns to its "NVMe" tier. For full-resident
+models there are none, so llama.cpp's stock SYCL backend handles all
+buffers itself. The USM port is genuinely Phase 8 work (expert
+streaming) where NVMe-tier tensors must live in a hypura-managed
+SYCL allocation.
+
 ### Phase 2 gate status
 
 - Custom buffer type compiles and links on Linux CPU: yes.

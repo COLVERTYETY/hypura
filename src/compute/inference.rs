@@ -382,8 +382,14 @@ pub fn compute_gpu_budget(hw: &HardwareProfile, metadata: &ModelMetadata, contex
         * head_dim
         * 2
         * context_length as u64;
-    // Reserve 2 GiB for compute buffers + Metal framework overhead
-    let runtime_overhead: u64 = 2 * (1 << 30);
+    // Reserve runtime overhead for compute buffers + framework. Metal needs
+    // ~2 GiB headroom on Apple Silicon; Intel SYCL on Arrow Lake is leaner
+    // (~512 MiB compute buffer observed on Gemma 3 1B).
+    let runtime_overhead: u64 = if cfg!(target_os = "macos") {
+        2 * (1 << 30)
+    } else {
+        1 << 30
+    };
     gpu_working_set
         .saturating_sub(kv_on_gpu)
         .saturating_sub(runtime_overhead)

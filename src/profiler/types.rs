@@ -45,6 +45,7 @@ pub enum GpuBackend {
     Metal,
     Cuda,
     Rocm,
+    Sycl,
     None,
 }
 

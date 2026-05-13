@@ -39,11 +39,25 @@ fn main() {
         "-Wl,--as-needed",
     ]);
 
+
     for arg in link_group {
         println!("cargo:rustc-link-arg-bins={}", arg);
+    }
+
+    // Embed the hypura-sys output lib dir (where libllama.so / libggml*.so
+    // live) into the binary's RPATH so the dynamic loader finds them
+    // without needing LD_LIBRARY_PATH at runtime.
+    if let Ok(lib_path) = std::env::var("DEP_LLAMA_LIB_PATH") {
+        // --disable-new-dtags produces DT_RPATH (legacy) instead of
+        // DT_RUNPATH. RPATH is honored when resolving transitive deps
+        // (libllama.so -> libggml.so.0), RUNPATH only applies to the
+        // binary's own DT_NEEDED. We need the transitive search.
+        println!("cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags");
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{}", lib_path);
     }
 
     println!("cargo:rerun-if-env-changed=ONEAPI_ROOT");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CPU");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SYCL");
 }
+

@@ -244,8 +244,16 @@ fn print_placement_header(
     println!("Hypura: Loading model");
     println!("{}", "─".repeat(48));
     if summary.total_gpu_bytes > 0 {
+        let backend_label = if cfg!(target_os = "macos") {
+            "Metal"
+        } else if cfg!(feature = "sycl") {
+            "SYCL"
+        } else {
+            "GPU"
+        };
         println!(
-            "  GPU (Metal):  {} ({} layers, n_gpu_layers={})",
+            "  GPU ({}):  {} ({} layers, n_gpu_layers={})",
+            backend_label,
             format_bytes(summary.total_gpu_bytes),
             summary.layers_on_gpu,
             n_gpu_layers
