@@ -1260,7 +1260,40 @@ impl PrefetchState {
             return;
         }
 
-        let num_to_load = self.num_experts_used as usize;
+        // Empirical finding from the P2-D2 warm baseline (phase8_logs/
+        // mixtral_n1_b16_t16_warm_*.json): naive top-K warming with
+        // `num_to_load = num_experts_used` actually regresses token-1
+        // latency from 2066ms to 3888ms on Mixtral. The warming itself
+        // costs ~19 GB of speculative reads, and warmed experts conflict
+        // with prompt-actual selection (evictions 71 vs 10 cold).
+        //
+        // Conservative fix: warm only `min(num_experts_used, 1)` per
+        // layer — just the single most-frequently-activated expert per
+        // layer. Cheaper warmup, still gives prefetch a head-start on
+        // the dominant expert, and leaves cache headroom for the
+        // prompt-actual selection.
+        //
+        // Default OFF after empirical regression measured in the
+        // phase8_logs/mixtral_n1_b16_t16_warm_*.json + smartwarm_warm_*
+        // entries: warming made Mixtral *slower* (token-1: 2066ms →
+        // 3888ms with top-K warming, and 2430ms with 1-expert-per-layer
+        // warming). The HYPURA_CACHE_WARMING=on knob keeps the code
+        // path exercised so a future confidence-thresholded warming
+        // policy can be A/B'd against the off baseline.
+        let warm_enabled = std::env::var("HYPURA_CACHE_WARMING")
+            .map(|v| v == "on" || v == "1" || v == "true")
+            .unwrap_or(false);
+        if !warm_enabled {
+            tracing::info!(
+                "Cache warming disabled (default off; set HYPURA_CACHE_WARMING=on to re-enable)"
+            );
+            return;
+        }
+
+        // Per the regression above, cap at 1 expert per layer instead
+        // of `num_experts_used` (e.g. 2 for Mixtral). Re-evaluate after
+        // confidence-thresholded warming lands as a follow-up.
+        let num_to_load: usize = 1.min(self.num_experts_used as usize);
         let mut layers_warmed = 0u32;
         let mut experts_loaded = 0u32;
 

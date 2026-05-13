@@ -1,0 +1,15 @@
+{
+  "nvme_bytes_read": 43149295616,
+  "nvme_preads": 305,
+  "nvme_throughput_mbps_aggregate": 18145.12039607593,
+  "nvme_pread_latency_us_mean": 7435,
+  "nvme_pread_latency_us_max": 157890,
+  "iopool_queue_depth_mean": 1.8950819672131147,
+  "iopool_queue_depth_max": 3,
+  "pool_hit_rate": 0.9953527647211659,
+  "pool_admissions": 48,
+  "pool_evictions": 10,
+  "prefetch_lookahead_actual_mean": 0.0,
+  "prefetch_ops_issued": 207,
+  "prefetch_ops_wasted": 0
+}
