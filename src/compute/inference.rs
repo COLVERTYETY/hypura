@@ -1115,7 +1115,8 @@ pub fn generate_with_nvme_scheduling(
     })
 }
 
-/// Query total physical RAM via sysctl (macOS).
+/// Query total physical RAM. macOS uses sysctl; Linux uses sysinfo crate.
+#[cfg(target_os = "macos")]
 fn total_physical_memory() -> u64 {
     unsafe {
         let mut size: u64 = 0;
@@ -1130,6 +1131,14 @@ fn total_physical_memory() -> u64 {
         );
         if size == 0 { 32 * (1 << 30) } else { size }
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn total_physical_memory() -> u64 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let bytes = sys.total_memory();
+    if bytes == 0 { 32 * (1 << 30) } else { bytes }
 }
 
 fn num_performance_cores() -> i32 {

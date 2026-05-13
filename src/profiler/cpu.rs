@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::ffi::CStr;
 
 use crate::profiler::types::CpuProfile;
@@ -61,11 +62,11 @@ fn estimate_int8_gflops(model_name: &str) -> f64 {
     2.0
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn sysctl_string(name: &str) -> anyhow::Result<String> {
     let c_name = std::ffi::CString::new(name)?;
     let mut size: libc::size_t = 0;
 
-    // First call to get size
     let ret = unsafe {
         libc::sysctlbyname(c_name.as_ptr(), std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0)
     };
@@ -88,6 +89,15 @@ pub(crate) fn sysctl_string(name: &str) -> anyhow::Result<String> {
     Ok(cstr.to_string_lossy().to_string())
 }
 
+// Intel port (Phase 1 stub): sysctlbyname is macOS-only. Phase 4 replaces
+// callers with /proc-backed equivalents. Until then we return Err so the
+// fallback paths in profile_cpu() kick in.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn sysctl_string(name: &str) -> anyhow::Result<String> {
+    anyhow::bail!("sysctl_string({name}) is not available on this platform")
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn sysctl_u32(name: &str) -> anyhow::Result<u32> {
     let c_name = std::ffi::CString::new(name)?;
     let mut value: u32 = 0;
@@ -104,6 +114,11 @@ pub(crate) fn sysctl_u32(name: &str) -> anyhow::Result<u32> {
     };
     anyhow::ensure!(ret == 0, "sysctlbyname({name}) failed: {}", std::io::Error::last_os_error());
     Ok(value)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn sysctl_u32(name: &str) -> anyhow::Result<u32> {
+    anyhow::bail!("sysctl_u32({name}) is not available on this platform")
 }
 
 #[cfg(test)]

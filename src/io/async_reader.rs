@@ -62,9 +62,16 @@ impl NvmePrefetcher {
 
             let fd = file.as_raw_fd();
 
-            // Bypass filesystem cache
+            // Bypass filesystem cache (Linux uses posix_fadvise per roadmap Phase 3).
             unsafe {
-                libc::fcntl(fd, libc::F_NOCACHE, 1);
+                #[cfg(target_os = "macos")]
+                {
+                    libc::fcntl(fd, libc::F_NOCACHE, 1);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+                }
             }
 
             while let Some(req) = request_rx.blocking_recv() {

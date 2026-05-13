@@ -101,7 +101,15 @@ impl IoPool {
             let file = std::fs::File::open(model_path)?;
             let fd = file.as_raw_fd();
             unsafe {
-                libc::fcntl(fd, libc::F_NOCACHE, 1);
+                // F_NOCACHE on macOS; posix_fadvise(DONTNEED) on Linux.
+                #[cfg(target_os = "macos")]
+                {
+                    libc::fcntl(fd, libc::F_NOCACHE, 1);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+                }
             }
             std::mem::forget(file);
             worker_fds.push(fd);

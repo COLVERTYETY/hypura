@@ -8,6 +8,23 @@ const BLOCK_SIZES: &[usize] = &[4096, 65536, 131072, 1_048_576, 4_194_304];
 const SEQUENTIAL_PASSES: usize = 3;
 const RANDOM_IOPS_READS: usize = 10_000;
 
+/// Best-effort "do not cache this fd" hint. On macOS this is `F_NOCACHE`;
+/// on Linux we use `posix_fadvise(POSIX_FADV_DONTNEED)` per roadmap Phase 3.
+/// Returns 0 on success, -1 on failure (matches fcntl convention).
+fn fd_disable_cache(fd: libc::c_int) -> libc::c_int {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::fcntl(fd, libc::F_NOCACHE, 1)
+    }
+    #[cfg(not(target_os = "macos"))]
+    unsafe {
+        // POSIX_FADV_DONTNEED on the whole file evicts already-cached pages
+        // and discourages further caching. Avoids O_DIRECT alignment rules.
+        let ret = libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+        if ret == 0 { 0 } else { -1 }
+    }
+}
+
 pub fn profile_storage() -> anyhow::Result<Vec<StorageProfile>> {
     let disks = sysinfo::Disks::new_with_refreshed_list();
     let mut profiles = Vec::new();
@@ -110,8 +127,8 @@ fn benchmark_sequential(
             let fd = file.as_raw_fd();
 
             // Bypass filesystem cache
-            let ret = unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
-            anyhow::ensure!(ret != -1, "F_NOCACHE failed: {}", std::io::Error::last_os_error());
+            let ret = fd_disable_cache(fd);
+            anyhow::ensure!(ret != -1, "fd_disable_cache failed: {}", std::io::Error::last_os_error());
 
             let mut buf = AlignedBuffer::new(block_size, 4096)?;
             let mut total_read: usize = 0;
@@ -161,8 +178,8 @@ fn benchmark_random_4k(
     let file = std::fs::File::open(path)?;
     let fd = file.as_raw_fd();
 
-    let ret = unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
-    anyhow::ensure!(ret != -1, "F_NOCACHE failed: {}", std::io::Error::last_os_error());
+    let ret = fd_disable_cache(fd);
+    anyhow::ensure!(ret != -1, "fd_disable_cache failed: {}", std::io::Error::last_os_error());
 
     let mut buf = AlignedBuffer::new(4096, 4096)?;
     let max_offset = (file_size / 4096) as u64;

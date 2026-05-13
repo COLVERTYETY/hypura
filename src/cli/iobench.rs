@@ -9,6 +9,15 @@ use hypura::model::gguf::GgufFile;
 const BLOCK_SIZE: usize = 4 * 1024 * 1024; // 4 MiB pread chunks (matches typical tensor size)
 const PAGE_SIZE: usize = 4096;
 
+/// macOS `F_NOCACHE` equivalent — on Linux uses `posix_fadvise(DONTNEED)`.
+#[inline]
+fn fd_disable_cache(fd: libc::c_int) {
+    #[cfg(target_os = "macos")]
+    unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1); }
+    #[cfg(not(target_os = "macos"))]
+    unsafe { libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED); }
+}
+
 pub fn run(model_path: &str, read_gb: f64) -> anyhow::Result<()> {
     let path = Path::new(model_path);
     let gguf = GgufFile::open(path)?;
@@ -173,7 +182,7 @@ fn test_nocache_sequential(
 ) -> anyhow::Result<f64> {
     let file = std::fs::File::open(path)?;
     let fd = file.as_raw_fd();
-    unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
+    fd_disable_cache(fd);
     let buf = alloc_aligned(BLOCK_SIZE);
 
     let start = Instant::now();
@@ -200,7 +209,7 @@ fn test_nocache_madvfree_cycle(
 ) -> anyhow::Result<Vec<f64>> {
     let file = std::fs::File::open(path)?;
     let fd = file.as_raw_fd();
-    unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
+    fd_disable_cache(fd);
 
     // Full-size buffer (like Hypura's NVMe buffer)
     let buf = alloc_aligned(test_bytes);
@@ -256,7 +265,7 @@ fn test_mt_nocache(
         .map(|i| {
             let file = std::fs::File::open(path).unwrap();
             let fd = file.as_raw_fd();
-            unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
+            fd_disable_cache(fd);
             std::mem::forget(file);
 
             let barrier = barrier.clone();
@@ -297,7 +306,7 @@ fn test_mt_nocache_madvfree(
     {
         let file = std::fs::File::open(path)?;
         let fd = file.as_raw_fd();
-        unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
+        fd_disable_cache(fd);
         pread_sequential(fd, buf, data_start, test_bytes);
     }
 
@@ -325,7 +334,7 @@ fn test_mt_nocache_madvfree(
         .map(|i| {
             let file = std::fs::File::open(path).unwrap();
             let fd = file.as_raw_fd();
-            unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
+            fd_disable_cache(fd);
             std::mem::forget(file);
 
             let barrier = barrier.clone();
@@ -361,7 +370,7 @@ fn test_scattered_reads(
 ) -> anyhow::Result<f64> {
     let file = std::fs::File::open(path)?;
     let fd = file.as_raw_fd();
-    unsafe { libc::fcntl(fd, libc::F_NOCACHE, 1) };
+    fd_disable_cache(fd);
     let buf = alloc_aligned(BLOCK_SIZE);
 
     // Build list of (file_offset, size) from GGUF tensors
