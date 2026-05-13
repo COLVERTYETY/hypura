@@ -868,9 +868,28 @@ pub fn generate_with_nvme_scheduling(
     // Start multi-threaded I/O pool (opens per-worker fd / posix_fadvise).
     // Same upstream-adaptive default + Intel-port override as the
     // start_io_pool call site in `prepare_inference` above.
-    let num_io_workers = crate::config::IntelDeviations::resolve()
-        .iopool_workers
-        .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
+    let num_io_workers = {
+        let upstream = crate::config::IntelDeviations::resolve()
+            .iopool_workers
+            .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
+        // B1-n2-segfault workaround: ExpertStreaming + N>=2 races on
+        // pool slot reuse and produces NaN tensor data → swiglu assert
+        // crash in ggml. Cap at N=1 for ExpertStreaming until the
+        // pool-slot-reference-counting fix lands. Override via env
+        // HYPURA_FORCE_MULTI_WORKER=1 for diagnosis runs.
+        let force_multi = std::env::var("HYPURA_FORCE_MULTI_WORKER")
+            .map(|v| v == "1" || v == "true")
+            .unwrap_or(false);
+        if expert_streaming && upstream > 1 && !force_multi {
+            tracing::warn!(
+                "Capping IoPool workers at 1 for ExpertStreaming mode (was {upstream}) — \
+                 see B1-n2-segfault; override with HYPURA_FORCE_MULTI_WORKER=1"
+            );
+            1
+        } else {
+            upstream
+        }
+    };
     prefetch_state.start_io_pool(num_io_workers)?;
 
     // Only preload when the full model fits with 6 GB headroom.

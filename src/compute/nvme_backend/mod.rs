@@ -614,7 +614,9 @@ impl PrefetchState {
             None => return,
         };
 
-        // Allocate pool slots
+        // Allocate pool slots. Snapshot current_layer first so the
+        // allocator can keep its tensor data alive.
+        let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
         let slot_offsets = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
@@ -623,12 +625,16 @@ impl PrefetchState {
                 .layer_slots
                 .keys()
                 .copied()
-                .filter(|&l| l != layer_idx && pool.free_slots.len() < layouts.len())
+                .filter(|&l| {
+                    l != layer_idx
+                        && l != current_layer
+                        && pool.free_slots.len() < layouts.len()
+                })
                 .collect();
             for el in &evicted_layers {
                 self.neuron_cache.lock().unwrap().evict_layer(*el);
             }
-            pool.allocate_layer(layer_idx, layouts.len())
+            pool.allocate_layer(layer_idx, layouts.len(), current_layer)
         };
 
         // Rewrite tensor->data pointers to pool slots
@@ -885,10 +891,11 @@ impl PrefetchState {
         let wait_start = Instant::now();
 
         // Allocate pool slots
+        let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
         let slot_offsets = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
-            pool.allocate_layer(layer_idx, layouts.len())
+            pool.allocate_layer(layer_idx, layouts.len(), current_layer)
         };
 
         // Rewrite tensor->data pointers
@@ -960,10 +967,11 @@ impl PrefetchState {
             _ => return,
         };
 
+        let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
         let slot_offsets = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
-            pool.allocate_layer(layer_idx, layouts.len())
+            pool.allocate_layer(layer_idx, layouts.len(), current_layer)
         };
 
         let pool_base = {
@@ -1566,7 +1574,20 @@ impl ExpertPool {
     }
 
     /// Allocate slots for a layer. Returns pool byte offsets for each slot.
-    pub fn allocate_layer(&mut self, layer_idx: u32, num_tensors: usize) -> Vec<usize> {
+    ///
+    /// `current_layer` (read from PrefetchState's atomic) is excluded
+    /// from eviction candidates to prevent the NaN-corruption bug
+    /// (B1-n2-segfault): with N=2 IoPool workers, prefetch can race
+    /// ahead and evict a pool slot whose tensor data is currently
+    /// being read by a ggml compute thread. The compute thread then
+    /// dequantises stale/MADV_FREE'd bytes into NaN floats, which
+    /// trips the swiglu `!isnan(x)` assertion in ops.cpp:3182.
+    pub fn allocate_layer(
+        &mut self,
+        layer_idx: u32,
+        num_tensors: usize,
+        current_layer: u32,
+    ) -> Vec<usize> {
         if let Some(existing) = self.layer_slots.get(&layer_idx) {
             return existing.iter().map(|&s| s * self.slot_size).collect();
         }
@@ -1576,19 +1597,33 @@ impl ExpertPool {
             if let Some(slot) = self.free_slots.pop() {
                 slots.push(slot);
             } else {
-                // Pool full — evict oldest layer. Counter increment lives
-                // here (not inside release_layer) because release_layer is
-                // also called by explicit cleanup paths, which we don't
-                // want to count as pressure-driven evictions.
-                let oldest = self
+                // Pool full — evict, preferring layers farthest from
+                // the current compute frontier. NEVER evict
+                // `current_layer` (its tensors are mid-read by ggml)
+                // or `layer_idx` (just being admitted).
+                let evictable: Vec<u32> = self
                     .layer_slots
                     .keys()
-                    .filter(|&&l| l != layer_idx)
+                    .copied()
+                    .filter(|&l| l != layer_idx && l != current_layer)
+                    .collect();
+                let victim = evictable
+                    .iter()
                     .copied()
                     .min()
-                    .unwrap_or(0);
+                    .unwrap_or_else(|| {
+                        // No safe victim. As a last resort, evict the
+                        // smallest layer != target. The NaN risk is back
+                        // but at least we don't deadlock on free_slots.pop.
+                        self.layer_slots
+                            .keys()
+                            .filter(|&&l| l != layer_idx)
+                            .copied()
+                            .min()
+                            .unwrap_or(0)
+                    });
                 self.evictions.fetch_add(1, Ordering::Relaxed);
-                self.release_layer(oldest);
+                self.release_layer(victim);
                 let slot = self.free_slots.pop().expect("pool exhausted after eviction");
                 slots.push(slot);
             }
