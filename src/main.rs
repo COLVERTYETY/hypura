@@ -38,6 +38,15 @@ enum Commands {
         /// Maximum tokens to generate
         #[arg(long, default_value = "512")]
         max_tokens: u32,
+        /// Sampling temperature (set 0 for greedy / deterministic)
+        #[arg(long)]
+        temperature: Option<f32>,
+        /// Top-k sampler cutoff
+        #[arg(long)]
+        top_k: Option<i32>,
+        /// Sampler RNG seed (only matters when temperature > 0)
+        #[arg(long)]
+        seed: Option<u32>,
     },
     /// Start Ollama-compatible API server
     Serve {
@@ -115,7 +124,19 @@ fn main() -> anyhow::Result<()> {
             prompt,
             interactive,
             max_tokens,
-        } => cli::run::run(&model, context, prompt.as_deref(), interactive, max_tokens),
+            temperature,
+            top_k,
+            seed,
+        } => cli::run::run(
+            &model,
+            context,
+            prompt.as_deref(),
+            interactive,
+            max_tokens,
+            temperature,
+            top_k,
+            seed,
+        ),
         Commands::Serve { model, host, port, context } => cli::serve::run(&model, &host, port, context),
         Commands::Bench {
             model,

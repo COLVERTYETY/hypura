@@ -65,6 +65,48 @@ Repeats per cell: 5; figures below are llama-bench's mean ± stddev.
   upstream, the hypura SYCL path will also be limited to non-MoE models.
   This is a finding worth surfacing in Phase 9 synthesis.
 
+## Phase 2 result — hypura CPU backend identity (roadmap v0.4 §6)
+
+Full-resident Gemma 3 1B Q4_K_M, greedy decode (`--temperature 0`, n=32),
+hypura `intel-port` commit at time of test vs stock `llama-simple` from
+the same llama.cpp commit (`66c4f9ded`).
+
+Prompt: `"The capital of France is"`
+
+Both runtimes produce the byte-identical 32-token continuation:
+
+```
+ Paris.
+
+The largest city in the world by population is Tokyo.
+
+The most popular language in the world is English.
+
+The most expensive country in the
+```
+
+Self-consistency: 3 hypura runs at `--temperature 0` are byte-identical
+(only timing lines differ).
+
+Throughput context (informational, not a gate):
+
+| Runtime | Gemma 3 1B Q4_K_M decode (single greedy run) |
+|---|---|
+| stock `llama-bench` (CPU+MKL, 2 threads, tg256) | 22.0 ± 1.1 tok/s |
+| hypura `run --temperature 0` (CPU, full-resident, 32 tokens) | ~42 tok/s |
+
+The hypura number is higher because llama-bench is pinned at 2 threads
+by default while hypura's inference path follows llama.cpp's default
+thread heuristic; not a fair side-by-side. Phase 6 will redo this under
+matched thread settings.
+
+### Phase 2 gate status
+
+- Custom buffer type compiles and links on Linux CPU: yes.
+- Forward pass runs end-to-end through the real `hypura_buft`: yes.
+- Greedy output matches stock llama.cpp CPU byte-for-byte on the test
+  prompt: yes.
+
 ## Status vs v0.4 §4 gate
 
 - Stock llama.cpp builds and runs with both backends: yes.

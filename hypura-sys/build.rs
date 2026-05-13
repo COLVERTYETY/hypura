@@ -107,7 +107,9 @@ fn main() {
     // implementation lands in Phase 2.
     let src_dir = PathBuf::from(&manifest_dir).join("src");
     let include_ggml_internal = llama_dir.join("ggml/src");
-    let shim_file = if is_macos {
+    // hypura_buft.c only uses POSIX mmap/munmap + ggml-backend-impl.h; portable
+    // to Linux as-is. The stub is retained for any platform we haven't ported.
+    let shim_file = if is_macos || linux_cpu || linux_sycl {
         src_dir.join("hypura_buft.c")
     } else {
         src_dir.join("hypura_buft_stub.c")

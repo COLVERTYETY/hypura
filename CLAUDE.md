@@ -70,6 +70,24 @@ Baseline safety threshold: model must be < 28 GB.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): description`, `fix(scope):`, `docs:`, `perf:`, `refactor:`, `test:`, etc.
 
+## Intel Linux port status (2026-05-12)
+
+The `intel-port` branch ports hypura to Linux + Intel hardware (Arrow
+Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
+`INTEL_PORT_BASELINE.md`, toolchain pins in `INTEL_PORT_TOOLCHAIN.md`.
+
+- Phase 0 (env + 4-cell baseline): done.
+- Phase 1 (dual-feature build): done. Build with
+  `cargo build --release --no-default-features --features cpu` (or `sycl`).
+  `default = ["cpu"]`. macOS still builds Metal as before.
+- Phase 2 (CPU buffer-type integration): done. Real `hypura_buft.c` is
+  live on Linux CPU; Gemma 3 1B Q4 greedy output is byte-identical to
+  stock `llama.cpp` CPU.
+- Phase 3 (SYCL buffer-type integration): pending.
+
+When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
+`export MKL_THREADING_LAYER=TBB` first.
+
 ## Current status (2026-03-17)
 
 - Scaffold, FFI, hardware profiler, placement optimizer, benchmark harness: done

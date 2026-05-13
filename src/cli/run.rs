@@ -17,9 +17,21 @@ pub fn run(
     prompt: Option<&str>,
     interactive: bool,
     max_tokens: u32,
+    temperature: Option<f32>,
+    top_k: Option<i32>,
+    seed: Option<u32>,
 ) -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(run_async(model_path, context, prompt, interactive, max_tokens))
+    rt.block_on(run_async(
+        model_path,
+        context,
+        prompt,
+        interactive,
+        max_tokens,
+        temperature,
+        top_k,
+        seed,
+    ))
 }
 
 async fn run_async(
@@ -28,6 +40,9 @@ async fn run_async(
     prompt: Option<&str>,
     interactive: bool,
     max_tokens: u32,
+    temperature: Option<f32>,
+    top_k: Option<i32>,
+    seed: Option<u32>,
 ) -> anyhow::Result<()> {
     let path = Path::new(model_path);
     anyhow::ensure!(path.exists(), "Model file not found: {model_path}");
@@ -65,6 +80,21 @@ async fn run_async(
         ..InferenceConfig::default()
     };
     config.sampling.max_tokens = max_tokens;
+    if let Some(t) = temperature {
+        config.sampling.temperature = t;
+        if t <= 0.0 {
+            // Greedy: collapse the chain to argmax and pin seed deterministically.
+            config.sampling.top_k = 1;
+            config.sampling.top_p = 1.0;
+            config.sampling.min_p = 0.0;
+        }
+    }
+    if let Some(k) = top_k {
+        config.sampling.top_k = k;
+    }
+    if let Some(s) = seed {
+        config.sampling.seed = s;
+    }
 
     // Clone what we need for the blocking thread
     let plan = Arc::new(plan);
