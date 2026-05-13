@@ -47,6 +47,10 @@ enum Commands {
         /// Sampler RNG seed (only matters when temperature > 0)
         #[arg(long)]
         seed: Option<u32>,
+        /// Override n_batch (max tokens per llama_decode call). Useful for
+        /// matching stock llama-simple semantics on identity tests.
+        #[arg(long)]
+        n_batch: Option<u32>,
     },
     /// Start Ollama-compatible API server
     Serve {
@@ -127,6 +131,7 @@ fn main() -> anyhow::Result<()> {
             temperature,
             top_k,
             seed,
+            n_batch,
         } => cli::run::run(
             &model,
             context,
@@ -136,6 +141,7 @@ fn main() -> anyhow::Result<()> {
             temperature,
             top_k,
             seed,
+            n_batch,
         ),
         Commands::Serve { model, host, port, context } => cli::serve::run(&model, &host, port, context),
         Commands::Bench {

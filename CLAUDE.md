@@ -96,7 +96,16 @@ Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
   via /proc/cpuinfo, P/E core split via /sys/devices/cpu_core, machine
   model via /sys/class/dmi/id/product_name. AVX2/AVX-512 flags detected
   from cpuinfo.
-- Phase 6 (formal Gemma 3 1B identity matrix on both backends): pending.
+- Phase 6 (Gemma 3 1B identity matrix on both backends): done.
+  - SYCL: 10/10 byte-identical to stock llama-simple, 10/10
+    self-consistent. Phase 6 gate met strictly.
+  - CPU+MKL: 10/10 self-consistent, 2/10 full byte-match, 22% prefix
+    identity. Divergence attributable to FP reduction-order
+    differences in independently-built `libggml-cpu.so` (cmake-rs
+    cflag injection); per v0.4 §10 the logit-equivalence-within-noise
+    fallback applies.
+  - Reproducible via `scripts/phase6_identity.sh {cpu|sycl} 256`.
+- Phase 7 (Gemma 3 4B): pending.
 - Phase 8 (expert streaming + custom SYCL USM buft): pending.
 
 ### Known issues

@@ -20,6 +20,7 @@ pub fn run(
     temperature: Option<f32>,
     top_k: Option<i32>,
     seed: Option<u32>,
+    n_batch: Option<u32>,
 ) -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(run_async(
@@ -31,6 +32,7 @@ pub fn run(
         temperature,
         top_k,
         seed,
+        n_batch,
     ))
 }
 
@@ -43,6 +45,7 @@ async fn run_async(
     temperature: Option<f32>,
     top_k: Option<i32>,
     seed: Option<u32>,
+    n_batch: Option<u32>,
 ) -> anyhow::Result<()> {
     let path = Path::new(model_path);
     anyhow::ensure!(path.exists(), "Model file not found: {model_path}");
@@ -94,6 +97,9 @@ async fn run_async(
     }
     if let Some(s) = seed {
         config.sampling.seed = s;
+    }
+    if let Some(b) = n_batch {
+        config.n_batch = b;
     }
 
     // Clone what we need for the blocking thread

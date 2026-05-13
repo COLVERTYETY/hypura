@@ -365,9 +365,25 @@ pub struct LlamaSampler {
 
 impl LlamaSampler {
     /// Build a sampler chain from parameters.
+    ///
+    /// When `temperature == 0`, build a pure greedy (argmax) sampler — same
+    /// path llama.cpp's reference `llama-simple` takes for deterministic
+    /// runs. The temperature stage of a normal chain divides logits by T
+    /// which produces NaN at T==0 and feeds garbage into the distribution
+    /// sampler, eventually drifting away from greedy after ~150 tokens.
     pub fn new(params: &SamplingParams) -> Self {
         let chain_params = hypura_sys::llama_sampler_chain_params { no_perf: false };
         let ptr = unsafe { hypura_sys::llama_sampler_chain_init(chain_params) };
+
+        if params.temperature <= 0.0 {
+            unsafe {
+                hypura_sys::llama_sampler_chain_add(
+                    ptr,
+                    hypura_sys::llama_sampler_init_greedy(),
+                );
+            }
+            return Self { ptr };
+        }
 
         unsafe {
             hypura_sys::llama_sampler_chain_add(ptr, hypura_sys::llama_sampler_init_top_k(params.top_k));
