@@ -54,6 +54,13 @@ pub struct GenerationResult {
     pub tok_per_sec_avg: f64,
     pub prompt_eval_ms: f64,
     pub perf: PerfData,
+    /// Per-run snapshot of NVMe streaming counters (D1). `None` for
+    /// runs that did not use the streaming path (`generate_blocking`,
+    /// or `generate_with_nvme_scheduling` on FullResident plans). The
+    /// bench harness writes this to `phase8_logs/*.json` when present
+    /// — that's the empirical baseline P2-D2 / P3-D2 hangs on.
+    #[serde(default)]
+    pub streaming: Option<crate::telemetry::metrics::StreamingSummary>,
 }
 
 /// A loaded model that can serve multiple generation requests.
@@ -371,6 +378,7 @@ pub fn generate_from_loaded(
         tok_per_sec_avg: avg_tps,
         prompt_eval_ms: prompt_ms,
         perf,
+        streaming: None,
     })
 }
 
@@ -590,6 +598,7 @@ pub fn generate_blocking(
         tok_per_sec_avg: avg_tps,
         prompt_eval_ms: prompt_ms,
         perf,
+        streaming: None,
     })
 }
 
@@ -1106,6 +1115,10 @@ pub fn generate_with_nvme_scheduling(
     // Print I/O trace summary (streaming mode only)
     prefetch_state.print_trace_summary();
 
+    // Snapshot counters *before* stop_io_pool drops the IoPool — once
+    // dropped, snapshot() returns None.
+    let streaming_snapshot = prefetch_state.streaming_summary();
+
     // Stop I/O pool and clean up
     prefetch_state.stop_io_pool();
 
@@ -1129,6 +1142,7 @@ pub fn generate_with_nvme_scheduling(
         tok_per_sec_avg: avg_tps,
         prompt_eval_ms: prompt_ms,
         perf,
+        streaming: streaming_snapshot,
     })
 }
 

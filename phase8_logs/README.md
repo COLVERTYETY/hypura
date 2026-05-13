@@ -1,74 +1,87 @@
-# Phase 8 observation logs
+# phase8_logs/
 
-Captured streaming runs from Phase 8 sub-experiments. Not authoritative
-results — those live in `../../findings.md` §12. This directory is the
-raw forensic material for reproducibility / future debugging.
+Empirical ledger for the substrate-vs-follow-up dividing line. Every
+Track 2 measurement run lands here as `<label>_<timestamp>.json` so
+the diagnosis loop (D2 verdict, D3 fix validation, F2 calibration,
+D4 matrix) has a single source of truth.
 
-## `mixtral_streaming_attempt.log`
+## Schema
 
-`hypura run` against Mixtral 8x7B Q3_K_M (21 GB on disk) with
-`HYPURA_MEMORY_BUDGET_GB=16` to force `InferenceMode::ExpertStreaming`.
-Prompt "The capital of France is", `--max-tokens 8 --temperature 0`.
+Each file is a `BenchmarkResult` from `cli/bench.rs`:
 
-**Observations:**
+```jsonc
+{
+  "timestamp": "2026-05-13T...",
+  "model": { "name": "...", "architecture": "...", "params": "...", "quant": "...", "size_gb": 30.9 },
+  "hardware": { "cpu": "...", "ram_gb": 30.8, "gpu": "Intel Xe-LPG", "nvme_seq_gbps": 5.2 },
+  "placement": { "gpu_gb": 1.1, "ram_gb": 14.9, "nvme_gb": 14.9 },
+  "config": { "context": 2048, "max_tokens": 64, "n_gpu_layers": 33, "prompt": "..." },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 12340.0,
+    "tok_per_sec": 0.42,
+    "tokens_generated": 64,
+    "wall_time_ms": 152000.0,
+    "streaming": {
+      "nvme_bytes_read": 12345678901,
+      "nvme_preads": 1024,
+      "nvme_throughput_mbps_aggregate": 8.4,
+      "nvme_pread_latency_us_mean": 1200,
+      "nvme_pread_latency_us_max": 18000,
+      "iopool_queue_depth_mean": 0.6,
+      "iopool_queue_depth_max": 4,
+      "pool_hit_rate": 0.29,
+      "pool_admissions": 540,
+      "pool_evictions": 538,
+      "prefetch_lookahead_actual_mean": 1.8,
+      "prefetch_ops_issued": 280,
+      "prefetch_ops_wasted": 120
+    }
+  },
+  "speedup": null
+}
+```
 
-- Setup phase clean: budget cap forced ExpertStreaming as designed; pool
-  allocated at 18 slots × 323 MB = 5813 MB; I/O pool started with 2
-  workers (upstream-adaptive default for the 265U's 4 P-cores).
-- Generation never produced a token in 46 minutes of wall-clock time.
-- Process state during wait: `S` (sleeping), 18 threads, ~3.5 GB RSS.
-  Not deadlocked — `/proc/<pid>/io` showed `read_bytes` growing
-  monotonically at ~8 MB/s sustained.
-- Reads observed: 23.3 GB total in 46 min = 8.3 MB/s effective NVMe
-  throughput. The drive's measured peak is 5.2 GB/s (`findings.md` §5.5.1).
-  Effective utilization: **0.16% of NVMe peak**.
-- Killed via SIGKILL.
+## How to capture an entry
 
-**Math sanity:**
+```bash
+# One of the three reference workloads (all need real GGUFs on disk):
+HYPURA_MODEL_MIXTRAL=~/test-models/mixtral-8x7b-Q3_K_M.gguf \
+    scripts/phase8_baseline.sh mixtral
 
-- Mixtral activates 2 of 8 experts per layer × 32 layers = 64 expert
-  invocations per token. Each fused-expert tensor (3 per layer, gate/up/down)
-  holds all 8 experts → loading one fused tensor brings all 8 experts.
-- Per-token expert footprint: 32 layers × 3 fused tensors × ~213 MB =
-  ~20 GB needed (the entire MoE weights).
-- Pool size: 5.8 GB ≈ 29% of MoE weights. → ~71% miss rate at steady
-  state assuming no temporal locality / no co-activation prediction.
-- Per-token miss volume: ~14 GB.
-- At 8 MB/s effective: ~30 min per token. Matches the observation that
-  no token emerged in 46 min.
+HYPURA_MODEL_GEMMA4=~/test-models/gemma-2-27b-Q4_K_M.gguf \
+    scripts/phase8_baseline.sh gemma4
 
-**Interpretation:**
+HYPURA_MODEL_LLAMA70=~/test-models/llama-3.3-70b-Q4_K_M.gguf \
+    scripts/phase8_baseline.sh llama70
 
-The streaming machinery is correct (setup, registration, prefetch,
-I/O pool init all worked; no deadlock, no crash, no corruption). The
-binding constraint is two-fold:
+# Or arbitrary label + model:
+HYPURA_PHASE8_LABEL=mixtral_q3_d3fix_blocksize16M \
+    cargo run --release --features cpu -- bench --max-tokens 64 ~/test-models/mixtral.gguf
+```
 
-1. The pool sizing heuristic (~6 layers' worth of experts) gives no
-   useful coverage for a model where every token touches every layer.
-2. The IoPool's effective throughput is two orders of magnitude below
-   the NVMe's measured peak — suggesting `posix_fadvise(DONTNEED)` is
-   evicting pages faster than the IoPool can re-issue reads through
-   them, or the layer-load barrier in `nvme_backend::ensure_layer_loaded`
-   is serialising in a way that prevents queue-depth scaling.
+`HYPURA_PHASE8_LABEL=foo` triggers an extra write to
+`phase8_logs/foo.json` (the run also lands in `benchmarks/results/`
+as before).
 
-Both are substrate-modification concerns, exactly the kind of
-research questions the substrate-done framing (`findings.md` §9)
-predicted Phase 8 would surface. They are *not* hypura-port bugs.
+## Diagnosis cheat sheet (from the plan)
 
-## What this implies for Phase 8 next steps
+Given the streaming block above, the D2 verdict reads as follows:
 
-- Skip the 1K-token sustained Mixtral run. The 8-token run already
-  established that current hypura stock heuristics produce sub-token-
-  per-30-min behavior on this NVMe; running longer doesn't add signal.
-- Same finding will reproduce on Gemma 4 26B-A4B (larger model, same
-  shape of expert-streaming bottleneck). Worth a much-shorter smoke to
-  confirm "yes, loads and starts thrashing similarly", but no need to
-  sit through hour-long runs.
-- The actual interesting Phase 8 measurement becomes "what does the
-  per-token decomposition look like" — quantify the I/O wait vs
-  compute vs eviction time. That's the data the follow-up
-  (branchpredictorMoE) needs to be designed against.
-- Consider implementing one substrate deviation (e.g.
-  `HYPURA_POOL_SLOTS=<N>` to manually size the expert pool larger)
-  as a Phase 8 measurement-pair to confirm pool-size is the
-  dominant variable.
+| Signal | Interpretation |
+|---|---|
+| `pool_evictions / pool_admissions ≈ 1.0` | **Sizing bug**: pool is fully recycling on every admission. Raise pool slots (see D3 candidate fix in `MemoryBudget::pool_slots`). |
+| `pool_evictions << pool_admissions` and `pool_hit_rate < 0.6` | **Policy bug**: pool is admitting cold experts and evicting hot ones. Fix ExpertPool admission to weight by `TensorRole` score. |
+| `nvme_throughput_mbps_aggregate << 5200` and `iopool_queue_depth_mean < 1` | **Wrong block size**: workers are blocking on per-region preads smaller than the §5.5.1 50 MB saturation knee. Coalesce reads. |
+| `iopool_queue_depth_max == HYPURA_IOPOOL_WORKERS` and throughput low | **Worker saturation**: parallelism limit hit; either raise workers (HYPURA_IOPOOL_WORKERS=4) or reduce per-pread work. |
+| `prefetch_ops_wasted / prefetch_ops_issued > 0.5` | Co-activation predictor is over-fetching cold experts. Tune the predictor's confidence threshold. |
+
+## Naming
+
+Convention: `<workload>_<quant>_<phase>_<deviation>_<timestamp>.json`.
+Examples:
+
+- `mixtral_q3_phase2_baseline_20260513-130200.json` — upstream-faithful counters
+- `mixtral_q3_phase4_d3_blocksize16M_intelumav1_20260513-180100.json` — fixed run
+
+The `phase2_baseline` label is what D2 verdict reads to compare against.

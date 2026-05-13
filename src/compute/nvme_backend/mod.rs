@@ -459,6 +459,19 @@ impl PrefetchState {
         self.io_pool.lock().unwrap().take();
     }
 
+    /// Snapshot the streaming counters from the currently-running pool,
+    /// for `phase8_logs/*.json` capture by the bench harness. Returns
+    /// None if no pool has been started (e.g. FullResident mode).
+    pub fn streaming_summary(
+        &self,
+    ) -> Option<crate::telemetry::metrics::StreamingSummary> {
+        self.io_pool
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.counters.snapshot())
+    }
+
     /// Compute adaptive prefetch lookahead based on measured I/O throughput.
     fn adaptive_lookahead(&self) -> u32 {
         let pool = self.io_pool.lock().unwrap();

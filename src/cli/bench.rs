@@ -261,12 +261,14 @@ async fn run_async(
             tok_per_sec: r.tok_per_sec_avg,
             tokens_generated: r.tokens_generated,
             wall_time_ms: *wall,
+            streaming: r.streaming.clone(),
         }),
         hypura: RunResult {
             prompt_eval_ms: hypura_result.prompt_eval_ms,
             tok_per_sec: hypura_result.tok_per_sec_avg,
             tokens_generated: hypura_result.tokens_generated,
             wall_time_ms: hypura_wall_ms,
+            streaming: hypura_result.streaming.clone(),
         },
         speedup: baseline_result
             .as_ref()
@@ -283,6 +285,47 @@ async fn run_async(
     println!();
     println!("  Results saved to benchmarks/results/");
 
+    // P2-D2 / P3-D2 ledger: when HYPURA_PHASE8_LABEL is set, also
+    // emit a phase8_logs/{label}.json with just the streaming snapshot
+    // and minimal metadata. This is the dropin for the next session's
+    // hardware-iteration diagnosis loop.
+    if let Ok(label) = std::env::var("HYPURA_PHASE8_LABEL") {
+        save_phase8_log(&label, &bench_result)?;
+        println!("  Phase 8 ledger entry written: phase8_logs/{label}.json");
+    }
+
+    if let Some(s) = bench_result.hypura.streaming.as_ref() {
+        println!();
+        println!("  Streaming counters (D1):");
+        println!(
+            "    NVMe throughput: {:.1} MB/s aggregate ({} preads, {:.1} MB total)",
+            s.nvme_throughput_mbps_aggregate,
+            s.nvme_preads,
+            s.nvme_bytes_read as f64 / (1u64 << 20) as f64,
+        );
+        println!(
+            "    pread latency:   p50≈{} µs   max {} µs",
+            s.nvme_pread_latency_us_mean, s.nvme_pread_latency_us_max,
+        );
+        println!(
+            "    IoPool queue:    mean {:.2}   max {}",
+            s.iopool_queue_depth_mean, s.iopool_queue_depth_max,
+        );
+        println!(
+            "    Pool: hits {:.1}%   admissions {}   evictions {}",
+            s.pool_hit_rate * 100.0, s.pool_admissions, s.pool_evictions,
+        );
+    }
+
+    Ok(())
+}
+
+fn save_phase8_log(label: &str, result: &BenchmarkResult) -> anyhow::Result<()> {
+    let dir = Path::new("phase8_logs");
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{label}.json"));
+    let json = serde_json::to_string_pretty(result)?;
+    std::fs::write(&path, json)?;
     Ok(())
 }
 
@@ -350,6 +393,12 @@ struct RunResult {
     tok_per_sec: f64,
     tokens_generated: u32,
     wall_time_ms: f64,
+    /// D1 streaming counters snapshot, populated when the run used
+    /// `generate_with_nvme_scheduling` (i.e. expert/dense streaming).
+    /// `None` for baseline and full-resident runs. Acts as the
+    /// `phase8_logs/*.json` payload root for the D2/D3 diagnosis loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    streaming: Option<hypura::telemetry::metrics::StreamingSummary>,
 }
 
 fn save_benchmark_result(result: &BenchmarkResult) -> anyhow::Result<()> {
