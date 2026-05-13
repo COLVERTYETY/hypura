@@ -15,6 +15,10 @@ that exceed physical memory to run without crashing the system.
 
 Run a 31 GB Mixtral 8x7B on a 32 GB Mac Mini at 2.2 tok/s. A 40 GB Llama 70B at 0.3 tok/s. Vanilla llama.cpp crashes on both.
 
+> **Intel-Linux port status:** see [`../findings.md`](../findings.md) for the
+> canonical phase-by-phase narrative (Phases 0–8 + FP-divergence
+> investigation). Per-machine config: `hypura config show`.
+
 ## Why does this matter?
 
 Consumer hardware (MacBook Pro, Mac Studio) ships with fast unified memory

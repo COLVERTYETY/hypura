@@ -70,12 +70,35 @@ Baseline safety threshold: model must be < 28 GB.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): description`, `fix(scope):`, `docs:`, `perf:`, `refactor:`, `test:`, etc.
 
-## Intel Linux port status (2026-05-12)
+## Intel Linux port status
 
-The `intel-port` branch ports hypura to Linux + Intel hardware (Arrow
-Lake-U class). Roadmap: `roadmap2.md` v0.4, baselines in
-`INTEL_PORT_BASELINE.md`, toolchain pins in `INTEL_PORT_TOOLCHAIN.md`.
+**Canonical narrative:** [`../findings.md`](../findings.md).
+Roadmap: `roadmap2.md` v0.4. Baselines: `INTEL_PORT_BASELINE.md`.
+Toolchain pins: `INTEL_PORT_TOOLCHAIN.md`. Phase 8 raw logs:
+`phase8_logs/`.
 
+The previous duplicate phase-by-phase status block was removed; it was
+drifting from `findings.md`. Read `findings.md` for current status,
+Phase 8 results, the substrate-done framing, and the production
+blockers (SYCL serve teardown crash, etc.).
+
+Quick orientation:
+
+- Per-machine deviation config: `hypura config show` /
+  `hypura config set <key> <value>` writes to `~/.hypura/config.toml`.
+  Precedence: defaults < `~/.hypura/config.toml` < `HYPURA_*` env vars.
+- The `intel-port` branch is the active line of work; `default = ["cpu"]`,
+  build SYCL with `--features sycl`. macOS still builds Metal as before.
+- `hypura serve` is structurally disabled on Linux+SYCL because the
+  teardown-crash workaround leaks per request. See `findings.md` §5.2.
+
+When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
+`export MKL_THREADING_LAYER=TBB` first.
+
+<!-- The phase-by-phase block previously duplicated here has been
+removed. Read `../findings.md` for the canonical version. -->
+
+<!-- BEGIN removed-status-block (kept commented to preserve provenance) ----
 - Phase 0 (env + 4-cell baseline): done.
 - Phase 1 (dual-feature build): done. Build with
   `cargo build --release --no-default-features --features cpu` (or `sycl`).
@@ -212,8 +235,7 @@ invalidate the substrate. Full framing in `../findings.md` §9.
   independent of perf considerations. Detailed in
   `../findings.md` §5.2.
 
-When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
-`export MKL_THREADING_LAYER=TBB` first.
+     END removed-status-block ---->
 
 ## Current status (2026-03-17)
 
