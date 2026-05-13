@@ -44,7 +44,7 @@ pub enum PrefetchRequest {
 // --- I/O Pool types (Phase 1) ---
 
 /// A single unit of I/O work for the pool workers.
-struct IoPoolTask {
+pub(crate) struct IoPoolTask {
     /// Regions to pread: (buffer_offset, size, file_offset)
     regions: Vec<(usize, usize, u64)>,
     /// Buffer base pointer
@@ -80,6 +80,17 @@ pub struct IoPool {
     pub bytes_loaded: Arc<AtomicU64>,
     /// Throughput tracking: total load time in nanoseconds.
     pub load_time_ns: Arc<AtomicU64>,
+    /// Diagnostic counters (D1). Populated per-pread by every worker;
+    /// snapshotted by the bench harness for `phase8_logs/*.json`. Lives
+    /// alongside `bytes_loaded` / `load_time_ns` because it captures the
+    /// finer-grained signal the §12 binding-constraints diagnosis needs:
+    /// per-pread latency, queue depth, and per-tier aggregation.
+    pub counters: Arc<crate::telemetry::metrics::StreamingCounters>,
+    /// In-flight submission counter. Workers read this for queue-depth
+    /// observation in `StreamingCounters::record_pread`. Lossy snapshot
+    /// (not a true queue length — that's an mpsc receiver internal) but
+    /// good enough to separate "wrong block size" from "wrong parallelism".
+    pub in_flight: Arc<AtomicU64>,
 }
 
 impl IoPool {
@@ -93,6 +104,8 @@ impl IoPool {
 
         let bytes_loaded = Arc::new(AtomicU64::new(0));
         let load_time_ns = Arc::new(AtomicU64::new(0));
+        let counters = crate::telemetry::metrics::StreamingCounters::new();
+        let in_flight = Arc::new(AtomicU64::new(0));
 
         let mut worker_fds = Vec::with_capacity(num_workers);
         let mut handles = Vec::with_capacity(num_workers);
@@ -118,10 +131,14 @@ impl IoPool {
             let state = state.clone();
             let bytes_loaded = bytes_loaded.clone();
             let load_time_ns = load_time_ns.clone();
+            let counters = counters.clone();
+            let in_flight = in_flight.clone();
 
             let handle = std::thread::Builder::new()
                 .name(format!("hypura-io-{i}"))
-                .spawn(move || io_worker(fd, rx, state, bytes_loaded, load_time_ns))
+                .spawn(move || {
+                    io_worker(fd, rx, state, bytes_loaded, load_time_ns, counters, in_flight)
+                })
                 .expect("failed to spawn I/O worker");
             handles.push(handle);
         }
@@ -134,11 +151,31 @@ impl IoPool {
             worker_fds,
             bytes_loaded,
             load_time_ns,
+            counters,
+            in_flight,
         })
     }
 
     pub fn num_workers(&self) -> usize {
         self.worker_fds.len()
+    }
+
+    /// Submit a task. Bumps `in_flight` *before* sending so the
+    /// worker-side dequeue can observe an accurate queue depth (the
+    /// counter is decremented after pread completion in `io_worker`).
+    /// Returns false if the channel is closed (pool stopping).
+    pub(crate) fn submit(&self, task: IoPoolTask) -> bool {
+        let Some(ref tx) = self.tx else { return false };
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        match tx.send(task) {
+            Ok(()) => true,
+            Err(_) => {
+                // Channel closed between Some-check and send. Undo the
+                // in_flight bump so snapshot stays accurate.
+                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                false
+            }
+        }
     }
 
     /// Measured throughput in bytes per second.
@@ -179,6 +216,8 @@ fn io_worker(
     state: Arc<PrefetchState>,
     bytes_loaded: Arc<AtomicU64>,
     load_time_ns: Arc<AtomicU64>,
+    counters: Arc<crate::telemetry::metrics::StreamingCounters>,
+    in_flight: Arc<AtomicU64>,
 ) {
     loop {
         let task = {
@@ -189,6 +228,13 @@ fn io_worker(
             }
         };
 
+        // Observe queue depth at the moment this worker dequeues its task.
+        // Workers self-decrement after completion. This is lossy under
+        // multi-worker contention (we get a snapshot, not a true depth) but
+        // sufficient to separate "wrong block size" from "wrong parallelism"
+        // when paired with the bytes/latency aggregates.
+        let queue_depth = in_flight.load(Ordering::Relaxed) as u32;
+
         let start = Instant::now();
         let mut total = 0u64;
 
@@ -198,8 +244,11 @@ fn io_worker(
         }
 
         let elapsed_ns = start.elapsed().as_nanos() as u64;
+        let latency_us = elapsed_ns / 1_000;
         bytes_loaded.fetch_add(total, Ordering::Relaxed);
         load_time_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
+        counters.record_pread(total, latency_us, queue_depth);
+        in_flight.fetch_sub(1, Ordering::AcqRel);
 
         // Decrement completion counter
         let prev = task.completion.remaining.fetch_sub(1, Ordering::AcqRel);
@@ -459,9 +508,9 @@ impl PrefetchState {
 
         let pool = self.io_pool.lock().unwrap();
         if let Some(ref pool) = *pool {
-            if let Some(ref tx) = pool.tx {
+            if pool.tx.is_some() {
                 for regions in task_regions {
-                    let _ = tx.send(IoPoolTask {
+                    pool.submit(IoPoolTask {
                         regions,
                         base,
                         completion: completion.clone(),
@@ -540,9 +589,9 @@ impl PrefetchState {
 
         let pool = self.io_pool.lock().unwrap();
         if let Some(ref pool) = *pool {
-            if let Some(ref tx) = pool.tx {
+            if pool.tx.is_some() {
                 for regions in task_regions {
-                    let _ = tx.send(IoPoolTask {
+                    pool.submit(IoPoolTask {
                         regions,
                         base,
                         completion: completion.clone(),
@@ -910,9 +959,9 @@ impl PrefetchState {
 
         let pool_lock = self.io_pool.lock().unwrap();
         if let Some(ref pool) = *pool_lock {
-            if let Some(ref tx) = pool.tx {
+            if pool.tx.is_some() {
                 for regions in task_regions {
-                    let _ = tx.send(IoPoolTask {
+                    pool.submit(IoPoolTask {
                         regions,
                         base: pool_base,
                         completion: completion.clone(),
@@ -1049,9 +1098,9 @@ impl PrefetchState {
 
         let pool = self.io_pool.lock().unwrap();
         if let Some(ref pool) = *pool {
-            if let Some(ref tx) = pool.tx {
+            if pool.tx.is_some() {
                 for regions in task_regions {
-                    let _ = tx.send(IoPoolTask {
+                    pool.submit(IoPoolTask {
                         regions,
                         base,
                         completion: completion.clone(),
@@ -1135,9 +1184,9 @@ impl PrefetchState {
         {
             let pool_lock = self.io_pool.lock().unwrap();
             if let Some(ref pool) = *pool_lock {
-                if let Some(ref tx) = pool.tx {
+                if pool.tx.is_some() {
                     for regions in task_regions {
-                        let _ = tx.send(IoPoolTask {
+                        pool.submit(IoPoolTask {
                             regions,
                             base: pool_base,
                             completion: completion.clone(),
@@ -1211,9 +1260,9 @@ impl PrefetchState {
 
         let pool_lock = self.io_pool.lock().unwrap();
         if let Some(ref pool) = *pool_lock {
-            if let Some(ref tx) = pool.tx {
+            if pool.tx.is_some() {
                 for regions in task_regions {
-                    let _ = tx.send(IoPoolTask {
+                    pool.submit(IoPoolTask {
                         regions,
                         base: pool_base,
                         completion: completion.clone(),
@@ -1320,9 +1369,9 @@ impl PrefetchState {
             {
                 let pool_lock = self.io_pool.lock().unwrap();
                 if let Some(ref pool) = *pool_lock {
-                    if let Some(ref tx) = pool.tx {
+                    if pool.tx.is_some() {
                         for regions in all_regions {
-                            let _ = tx.send(IoPoolTask {
+                            pool.submit(IoPoolTask {
                                 regions,
                                 base,
                                 completion: completion.clone(),
