@@ -291,6 +291,8 @@ impl PrefetchState {
                     pool.submit(IoPoolTask {
                         regions,
                         base,
+                        base_limit: 0, // unbounded: original model-load buffer
+                        tag: "layer_buffer",
                         completion: completion.clone(),
                     });
                 }
@@ -381,6 +383,8 @@ impl PrefetchState {
                     pool.submit(IoPoolTask {
                         regions,
                         base,
+                        base_limit: 0, // unbounded: original model-load buffer
+                        tag: "layer_buffer",
                         completion: completion.clone(),
                     });
                 }
@@ -739,9 +743,10 @@ impl PrefetchState {
         }
 
         // Build pread regions targeting pool slots
-        let pool_base = {
+        let (pool_base, pool_size) = {
             let pool = self.expert_pool.lock().unwrap();
-            pool.as_ref().unwrap().pool_base
+            let p = pool.as_ref().unwrap();
+            (p.pool_base, p.pool_size)
         };
 
         let mut task_regions: Vec<Vec<(usize, usize, u64)>> = Vec::new();
@@ -802,6 +807,8 @@ impl PrefetchState {
                     pool.submit(IoPoolTask {
                         regions,
                         base: pool_base,
+                        base_limit: pool_size,
+                        tag: "expert_pooled",
                         completion: completion.clone(),
                     });
                 }
@@ -941,6 +948,8 @@ impl PrefetchState {
                     pool.submit(IoPoolTask {
                         regions,
                         base,
+                        base_limit: 0, // unbounded: original model-load buffer
+                        tag: "layer_buffer",
                         completion: completion.clone(),
                     });
                 }
@@ -987,9 +996,10 @@ impl PrefetchState {
         };
 
         // Rewrite tensor->data pointers
-        let pool_base = {
+        let (pool_base, pool_size) = {
             let pool = self.expert_pool.lock().unwrap();
-            pool.as_ref().unwrap().pool_base
+            let p = pool.as_ref().unwrap();
+            (p.pool_base, p.pool_size)
         };
 
         for (i, layout) in layouts.iter().enumerate() {
@@ -1029,6 +1039,8 @@ impl PrefetchState {
                         pool.submit(IoPoolTask {
                             regions,
                             base: pool_base,
+                            base_limit: pool_size,
+                            tag: "layer_load_simple",
                             completion: completion.clone(),
                         });
                     }
@@ -1063,9 +1075,10 @@ impl PrefetchState {
             pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active)
         };
 
-        let pool_base = {
+        let (pool_base, pool_size) = {
             let pool = self.expert_pool.lock().unwrap();
-            pool.as_ref().unwrap().pool_base
+            let p = pool.as_ref().unwrap();
+            (p.pool_base, p.pool_size)
         };
 
         // Rewrite tensor pointers for when compute reaches this layer
@@ -1125,6 +1138,8 @@ impl PrefetchState {
                     pool.submit(IoPoolTask {
                         regions,
                         base: pool_base,
+                        base_limit: pool_size,
+                        tag: "dense_ffn_prefetch",
                         completion: completion.clone(),
                     });
                 }
@@ -1234,6 +1249,8 @@ impl PrefetchState {
                             pool.submit(IoPoolTask {
                                 regions,
                                 base,
+                                base_limit: 0,
+                                tag: "all_regions_buffer",
                                 completion: completion.clone(),
                             });
                         }
@@ -2250,6 +2267,17 @@ impl HypuraBuftController {
         unsafe { hypura_sys::hypura_buffer_release_loading_buffer(buffer) };
         tracing::info!("Released loading buffer, pool active");
 
+        // Phase 8 (max=1 fix): NULL the controller's stale buffer_base so
+        // any later call to submit_expert_load_with_status /
+        // submit_layer_load / submit_layer_load_prefetch will short-circuit
+        // on `if base.is_null() { return; }` rather than pread()ing into
+        // the now-freed loading buffer's address range. Pread'ing freed
+        // memory was corrupting kernel-reassigned pages including
+        // adjacent IoPool worker stacks, producing the ~33%
+        // SIGSEGV-on-max=1 with garbage rbx at Parker::park entry.
+        // See findings.md §18.
+        *self.buffer_base.lock().unwrap() = std::ptr::null_mut();
+
         let pool = ExpertPool::new(pool_base, pool_size, slot_size);
         // Phase 7 (valgrind fix): in_flight attach happens later in
         // PrefetchState::start_io_pool after this pool is stored.
@@ -2318,6 +2346,8 @@ impl HypuraBuftController {
 
         unsafe { hypura_sys::hypura_buffer_release_loading_buffer(buffer) };
         self.release_scratch();
+        // Phase 8 (max=1 fix): see activate_expert_pool for the rationale.
+        *self.buffer_base.lock().unwrap() = std::ptr::null_mut();
         tracing::info!("Released loading buffer + scratch, FFN pool active");
 
         Ok(ExpertPool::new(pool_base, pool_size, slot_size))

@@ -23,6 +23,17 @@ pub(crate) struct IoPoolTask {
     pub(crate) regions: Vec<(usize, usize, u64)>,
     /// Buffer base pointer
     pub(crate) base: *mut u8,
+    /// Phase 8 (max=1 deep dive): upper bound for `offset + size` so
+    /// the worker can refuse writes that would overrun `base`. Cores
+    /// captured during the max=1 investigation show wild rbx garbage
+    /// in IoPool worker stacks, consistent with a stray pread
+    /// blasting bytes into adjacent memory (including thread stacks).
+    /// `base_limit == 0` disables the check (back-compat for any
+    /// future caller that hasn't been migrated).
+    pub(crate) base_limit: usize,
+    /// Phase 8: label for diagnostics ("layer-N" / "expert-N").
+    /// Empty string is allowed but reduces signal in the log.
+    pub(crate) tag: &'static str,
     /// Shared completion tracking
     pub(crate) completion: Arc<IoCompletion>,
 }
@@ -220,6 +231,31 @@ fn io_worker(
         let mut total = 0u64;
 
         for &(offset, size, file_offset) in &task.regions {
+            // Phase 8 (max=1 fix): refuse to pread past `task.base_limit`.
+            // Without this, a buggy offset (or task whose pool was
+            // resized under it) lets pread write into adjacent
+            // anonymous-mapped memory, including IoPool worker
+            // stacks (sandwiched between pool blocks per core
+            // dump §18.1). Skipping the region leaves the
+            // tensor data zeroed/stale rather than corrupting
+            // unrelated memory, which produces deterministic
+            // garbage output instead of nondeterministic SIGSEGV.
+            if task.base_limit != 0 {
+                let end = offset.saturating_add(size);
+                if end > task.base_limit {
+                    tracing::error!(
+                        "IoPool pread refused (would overrun base): \
+                         tag={} offset={} size={} end={} limit={} file_offset={}",
+                        task.tag,
+                        offset,
+                        size,
+                        end,
+                        task.base_limit,
+                        file_offset,
+                    );
+                    continue;
+                }
+            }
             pread_region(fd, task.base, offset, size, file_offset);
             total += size as u64;
         }
