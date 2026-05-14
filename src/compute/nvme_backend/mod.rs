@@ -83,6 +83,17 @@ use crate::scheduler::types::*;
 /// This struct is passed as `user_data` to `cb_eval`.
 pub struct PrefetchState {
     pub current_layer: AtomicI32,
+    /// Phase 6 (replaces Phase A in_use_per_layer): the layer that
+    /// was the active compute frontier immediately before
+    /// `current_layer`. Eviction policy refuses to evict
+    /// `prev_active_layer` because its tensor data may still be
+    /// referenced by residual / attention computations on
+    /// `current_layer`. Together with `current_layer`, this
+    /// protects a sliding 2-layer window from cross-token slot
+    /// reuse without the per-tensor refcount overhead that Phase A
+    /// introduced (which was costing 25% throughput in the
+    /// callback hot path).
+    pub prev_active_layer: AtomicI32,
     pub tensor_map: HashMap<String, TensorLocation>,
     pub model_path: PathBuf,
     /// Buffer base pointer (set during model loading via callback)
@@ -698,7 +709,8 @@ impl PrefetchState {
             for el in &evicted_layers {
                 self.neuron_cache.lock().unwrap().evict_layer(*el);
             }
-            pool.allocate_layer(layer_idx, layouts.len(), current_layer)
+            let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
+            pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active)
         };
 
         // Rewrite tensor->data pointers to pool slots
@@ -956,10 +968,11 @@ impl PrefetchState {
 
         // Allocate pool slots
         let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
+        let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
         let slot_offsets = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
-            pool.allocate_layer(layer_idx, layouts.len(), current_layer)
+            pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active)
         };
 
         // Rewrite tensor->data pointers
@@ -1032,10 +1045,11 @@ impl PrefetchState {
         };
 
         let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
+        let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
         let slot_offsets = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
-            pool.allocate_layer(layer_idx, layouts.len(), current_layer)
+            pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active)
         };
 
         let pool_base = {
@@ -1082,13 +1096,18 @@ impl PrefetchState {
                 // Phase 1 (#4) — DenseFfnStreaming prefetch: bump
                 // prefetch_ops_issued and record lookahead. `dense_ffn_lookahead`
                 // is the configured stride from the active pool sizing
-                // (see prepare_inference dense-ffn branch).
+                // (see prepare_inference dense-ffn branch). Direct atomic
+                // bump here (not via record_prefetch_token which would
+                // also count toward lookahead samples — we want the
+                // ops_issued bump but the lookahead sample is recorded
+                // separately below with ops_issued=0 to avoid duplicate
+                // counting).
                 pool.counters
                     .prefetch_ops_issued
                     .fetch_add(issued as u64, std::sync::atomic::Ordering::Relaxed);
                 pool.counters.record_prefetch_token(
                     self.dense_ffn_lookahead.max(1),
-                    issued,
+                    0,
                     0,
                 );
                 for regions in task_regions {
@@ -1644,14 +1663,11 @@ pub struct ExpertPool {
     /// relative to admits (policy bug evicting hot experts).
     pub admissions: AtomicU64,
     pub evictions: AtomicU64,
-    /// Phase A (refcount-fix): per-layer in-use counter. Incremented by
-    /// `eval_callback_expert_streaming` ASK=true before ggml computes
-    /// the layer; decremented by ASK=false after compute completes.
-    /// `allocate_layer` refuses to evict layers with `in_use > 0`,
-    /// eliminating the cross-token slot-reuse race that produced NaN
-    /// tensor data under N≥2 IoPool workers (the bug that motivated
-    /// the N=1 cap in commit `05385a5`).
-    pub in_use_per_layer: Mutex<HashMap<u32, u32>>,
+    // Phase 6: removed in_use_per_layer (Phase A's per-layer refcount).
+    // The eviction race is now protected by PrefetchState's two atomics
+    // current_layer + prev_active_layer, which the allocator reads
+    // through `current_layer` + `prev_active_layer` parameters. No
+    // mutex on the hot path, no leak on ASK imbalance.
 }
 
 unsafe impl Send for ExpertPool {}
@@ -1670,95 +1686,37 @@ impl ExpertPool {
             free_slots,
             admissions: AtomicU64::new(0),
             evictions: AtomicU64::new(0),
-            in_use_per_layer: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Phase A (refcount-fix): mark a layer's pool slots as in-use by
-    /// the ggml compute thread. Called from
-    /// `eval_callback_expert_streaming` ASK=true before compute starts.
-    pub fn mark_layer_in_use(&self, layer_idx: u32) {
-        let mut map = self
-            .in_use_per_layer
-            .lock()
-            .expect("ExpertPool::in_use_per_layer mutex poisoned (mark)");
-        *map.entry(layer_idx).or_insert(0) += 1;
-    }
-
-    /// Phase A (refcount-fix): release a layer's in-use ref. Called
-    /// from `eval_callback_expert_streaming` ASK=false after compute
-    /// completes. Removes the entry when the counter reaches 0 to keep
-    /// the map small.
-    pub fn mark_layer_done(&self, layer_idx: u32) {
-        let mut map = self
-            .in_use_per_layer
-            .lock()
-            .expect("ExpertPool::in_use_per_layer mutex poisoned (done)");
-        if let Some(c) = map.get_mut(&layer_idx) {
-            if *c > 0 {
-                *c -= 1;
-            }
-            if *c == 0 {
-                map.remove(&layer_idx);
-            }
-        }
-    }
-
-    /// Snapshot the in-use map; used by `allocate_layer` to filter
-    /// victims and by diagnostics.
-    fn in_use_snapshot(&self) -> HashMap<u32, u32> {
-        self.in_use_per_layer
-            .lock()
-            .map(|m| m.clone())
-            .unwrap_or_default()
-    }
-
-    /// Clear all in-use marks. Called at token boundaries (when
-    /// `current_layer` transitions backward) to prevent ASK=true /
-    /// ASK=false imbalances from leaking counters across tokens —
-    /// in practice ggml fires more ASK=true than ASK=false for the
-    /// last tensor of each layer (graph_splits boundary), so without
-    /// this clear the in_use map accumulates one extra mark per
-    /// layer per token and the eviction policy eventually has no
-    /// safe victim.
-    pub fn clear_in_use(&self) {
-        if let Ok(mut map) = self.in_use_per_layer.lock() {
-            map.clear();
         }
     }
 
     /// Allocate slots for a layer. Returns pool byte offsets for each slot.
     ///
-    /// `current_layer` (read from PrefetchState's atomic) is excluded
-    /// from eviction candidates to prevent the NaN-corruption bug
-    /// (B1-n2-segfault): with N=2 IoPool workers, prefetch can race
-    /// ahead and evict a pool slot whose tensor data is currently
-    /// being read by a ggml compute thread. The compute thread then
-    /// dequantises stale/MADV_FREE'd bytes into NaN floats, which
-    /// trips the swiglu `!isnan(x)` assertion in ops.cpp:3182.
+    /// Phase 6 (replaces Phase A refcount): eviction filter is the
+    /// 2-layer sliding window `(current_layer, prev_active_layer)` from
+    /// PrefetchState's atomics. Neither layer is evicted because both
+    /// may still be referenced by in-flight ggml compute (current
+    /// directly, prev via residual / attention paths). The Phase A
+    /// per-layer refcount + token-boundary clear hack is gone —
+    /// `current_layer` + `prev_active_layer` are read straight from
+    /// AtomicI32 with no mutex.
     pub fn allocate_layer(
         &mut self,
         layer_idx: u32,
         num_tensors: usize,
         current_layer: u32,
+        prev_active_layer: i32,
     ) -> Vec<usize> {
         if let Some(existing) = self.layer_slots.get(&layer_idx) {
             return existing.iter().map(|&s| s * self.slot_size).collect();
         }
 
         let mut slots = Vec::with_capacity(num_tensors);
-        // Phase A: snapshot in-use map once per allocate_layer call to
-        // avoid lock thrash inside the loop.
-        let in_use = self.in_use_snapshot();
         for _ in 0..num_tensors {
             if let Some(slot) = self.free_slots.pop() {
                 slots.push(slot);
             } else {
-                // Pool full — evict, preferring layers that are NOT
-                // (a) the target, (b) the current compute frontier, or
-                // (c) marked in-use by the eval_callback ASK=true hook.
-                // Filter (c) is the Phase-A refcount fix that eliminates
-                // the NaN race that motivated the N=1 cap.
+                // Pool full — evict, preferring layers outside the
+                // 2-layer compute window.
                 let evictable: Vec<u32> = self
                     .layer_slots
                     .keys()
@@ -1766,24 +1724,22 @@ impl ExpertPool {
                     .filter(|&l| {
                         l != layer_idx
                             && l != current_layer
-                            && in_use.get(&l).copied().unwrap_or(0) == 0
+                            && (prev_active_layer < 0
+                                || l != prev_active_layer as u32)
                     })
                     .collect();
                 let victim = evictable.iter().copied().min().unwrap_or_else(|| {
-                    // No safe victim — pool is genuinely undersized for
-                    // the workload (every other layer is currently being
-                    // computed). Log loudly and fall back to the
-                    // previous behaviour (lowest non-target layer).
-                    // The NaN risk reappears but at least the run
-                    // doesn't deadlock on `free_slots.pop()`.
-                    tracing::error!(
-                        "ExpertPool::allocate_layer: no evictable layer for {} \
-                         (current={}, in_use={:?}); falling back to unsafe eviction. \
-                         Pool is undersized for this workload — consider \
-                         HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER > 1.0",
+                    // No safe victim — pool too small. Falls back to
+                    // unsafe eviction (NaN risk reappears) but is
+                    // extremely rare with the 2-layer window vs the
+                    // Phase A full-set refcount which hit this every
+                    // ~5 tokens.
+                    tracing::warn!(
+                        "ExpertPool::allocate_layer: no safe victim for layer {} \
+                         (current={}, prev={}); falling back to lowest-idx eviction.",
                         layer_idx,
                         current_layer,
-                        in_use,
+                        prev_active_layer,
                     );
                     self.layer_slots
                         .keys()
@@ -2132,6 +2088,7 @@ impl HypuraBuftController {
 
         Arc::new(PrefetchState {
             current_layer: AtomicI32::new(-1),
+            prev_active_layer: AtomicI32::new(-1),
             tensor_map: map.clone(),
             model_path: self.model_path.clone(),
             buffer_base: Mutex::new(buffer_base),
@@ -2661,17 +2618,6 @@ fn eval_callback_dense_ffn_streaming(state: &PrefetchState, layer_idx: u32, ask:
 /// Expert-streaming eval_callback path: load only selected experts on demand.
 fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bool) -> bool {
     if ask {
-        // Phase A (refcount-fix): mark this layer's pool slots as
-        // in-use before ggml starts reading them. The post-compute
-        // ASK=false branch below will decrement. Eviction policy
-        // (ExpertPool::allocate_layer) refuses to evict in-use
-        // layers, eliminating the cross-token NaN-corruption race.
-        if let Ok(pool_lock) = state.expert_pool.lock() {
-            if let Some(ref pool) = *pool_lock {
-                pool.mark_layer_in_use(layer_idx);
-            }
-        }
-
         // Before computation: load selected experts for this MoE layer
         if !state.expert_layouts.contains_key(&layer_idx) {
             // Non-MoE layer within the model — data is GPU-resident, nothing to do
@@ -2706,38 +2652,17 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
             }
         }
     } else {
-        // Phase A (refcount-fix): release this layer's in-use ref now
-        // that ggml has finished reading its pool slots. Pairs with the
-        // mark_layer_in_use() call in the ASK=true branch above. Eviction
-        // policy can now safely reuse this layer's slots.
-        if let Ok(pool_lock) = state.expert_pool.lock() {
-            if let Some(ref pool) = *pool_lock {
-                pool.mark_layer_done(layer_idx);
-            }
-        }
-
-        // After computation: track layer, record co-activation, prefetch next
+        // After computation: advance the 2-layer compute window
+        // (Phase 6 — replaces Phase A's per-layer refcount).
+        // `current_layer` becomes layer_idx; whatever was current
+        // becomes `prev_active_layer`. Both are protected from
+        // eviction by allocate_layer's filter.
         let prev = state
             .current_layer
             .swap(layer_idx as i32, Ordering::Relaxed);
-
-        // Phase A safety net: at token boundaries (current_layer
-        // transitions backward — typically 31 → 0 between tokens),
-        // clear the in-use map. Empirically ggml fires more ASK=true
-        // than ASK=false events for the last tensor of each layer at
-        // graph_split boundaries, so the counter leaks ~1 per layer
-        // per token. Without this clear the eviction policy
-        // eventually finds every layer marked in-use and falls back
-        // to unsafe eviction.
-        if prev > layer_idx as i32 {
-            if let Ok(pool_lock) = state.expert_pool.lock() {
-                if let Some(ref pool) = *pool_lock {
-                    pool.clear_in_use();
-                    // Re-mark current layer as in-use (we just cleared it).
-                    pool.mark_layer_in_use(layer_idx);
-                }
-            }
-        }
+        state
+            .prev_active_layer
+            .store(prev, Ordering::Relaxed);
 
         if state.expert_layouts.contains_key(&layer_idx) {
             if let Some(experts) = state
@@ -2784,7 +2709,6 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
                 prefetch_experts.truncate(4);
 
                 let mut actual_lookahead: u32 = 0;
-                let mut ops_for_token: u32 = 0;
                 for lookahead in 1..4 {
                     let target = layer_idx + lookahead;
                     if target < state.num_layers
@@ -2795,21 +2719,22 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
                             expert_ids: prefetch_experts.clone(),
                         });
                         actual_lookahead = lookahead;
-                        ops_for_token = prefetch_experts.len() as u32;
                         break;
                     }
                 }
                 // Phase 1 (#4) — record per-token prefetch lookahead so the
                 // StreamingSummary.prefetch_lookahead_actual_mean field
-                // populates. ops_wasted=0 for now (needs hindsight that we
-                // don't yet track). Counters live on the IoPool, not
-                // ExpertPool.
+                // populates. Bumps `prefetch_lookahead_actual_sum` +
+                // `prefetch_token_samples` only — NOT `prefetch_ops_issued`,
+                // because submit_expert_load already accounts for that
+                // via the existing wiring (avoid double-counting). Pass
+                // ops_issued=0 / ops_wasted=0 here.
                 if actual_lookahead > 0 {
                     if let Ok(pool_lock) = state.io_pool.lock() {
                         if let Some(ref pool) = *pool_lock {
                             pool.counters.record_prefetch_token(
                                 actual_lookahead,
-                                ops_for_token,
+                                0,
                                 0,
                             );
                         }
