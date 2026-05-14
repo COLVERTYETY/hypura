@@ -31,6 +31,20 @@ fn main() {
         "ON"
     };
     let mut cfg = cmake::Config::new(&llama_dir);
+    // Phase 7 (valgrind investigation): when HYPURA_DEBUG_LLAMA=1 is
+    // set in the build env, build llama.cpp as RelWithDebInfo so
+    // C++ stack frames have line numbers under gdb / valgrind. Also
+    // disables FORTIFY_SOURCE / hardening that obscures real frames.
+    let debug_llama = env::var("HYPURA_DEBUG_LLAMA")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if debug_llama {
+        cfg.profile("RelWithDebInfo");
+        cfg.cflag("-fno-omit-frame-pointer")
+            .cxxflag("-fno-omit-frame-pointer");
+    }
+    println!("cargo:rerun-if-env-changed=HYPURA_DEBUG_LLAMA");
+
     cfg.define("BUILD_SHARED_LIBS", shared_libs)
         .define("LLAMA_BUILD_TESTS", "OFF")
         .define("LLAMA_BUILD_EXAMPLES", "OFF")

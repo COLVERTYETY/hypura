@@ -533,7 +533,18 @@ impl PrefetchState {
     /// Start the multi-threaded I/O pool.
     pub fn start_io_pool(self: &Arc<Self>, num_workers: usize) -> anyhow::Result<()> {
         let pool = IoPool::new(&self.model_path, num_workers, self.clone())?;
+        // Phase 7 (valgrind fix): expose the IoPool's in_flight counter
+        // to the ExpertPool's allocator so it can drain pending tasks
+        // before eviction. If the ExpertPool isn't initialized yet (it
+        // gets activated separately), attach happens later in
+        // activate_expert_pool.
+        let in_flight = pool.in_flight.clone();
         *self.io_pool.lock().unwrap() = Some(pool);
+        if let Ok(mut guard) = self.expert_pool.lock() {
+            if let Some(ref mut ep) = *guard {
+                ep.attach_io_in_flight(in_flight);
+            }
+        }
         Ok(())
     }
 
@@ -1668,6 +1679,17 @@ pub struct ExpertPool {
     // current_layer + prev_active_layer, which the allocator reads
     // through `current_layer` + `prev_active_layer` parameters. No
     // mutex on the hot path, no leak on ASK imbalance.
+    //
+    // Phase 7 (valgrind fix): the IoPool's in_flight counter, mirrored
+    // here so allocate_layer can wait for queued tasks to drain
+    // before evicting. Required because submit_*_load queues tasks
+    // with slot offsets; if a slot gets reassigned (via release_layer
+    // + MADV_FREE) while a task is still pending, the worker
+    // pread()s into the wrong layer's slot. The result is heap
+    // corruption that manifests as SIGSEGV inside ggml's MoE
+    // matmul (`ggml_vec_dot_q3_K_q8_K`) ~33% of the time on
+    // Mixtral. See findings.md §17.
+    pub io_in_flight: Option<Arc<AtomicU64>>,
 }
 
 unsafe impl Send for ExpertPool {}
@@ -1686,6 +1708,38 @@ impl ExpertPool {
             free_slots,
             admissions: AtomicU64::new(0),
             evictions: AtomicU64::new(0),
+            io_in_flight: None,
+        }
+    }
+
+    /// Phase 7: attach the IoPool's in-flight counter so the allocator
+    /// can spin-wait for queued tasks to drain before any eviction.
+    /// Called by `start_io_pool` once the IoPool exists.
+    pub fn attach_io_in_flight(&mut self, in_flight: Arc<AtomicU64>) {
+        self.io_in_flight = Some(in_flight);
+    }
+
+    /// Phase 7 helper: spin until every queued + in-flight IoPool
+    /// task has completed. Called before eviction so a pending
+    /// pread can't write into a slot we're about to reassign.
+    /// Cheap when in_flight==0; on contention sleeps 100us per spin
+    /// (in practice 1-3 spins for the prefetch backlog).
+    fn drain_io(&self) {
+        if let Some(ref counter) = self.io_in_flight {
+            let mut spins = 0u32;
+            while counter.load(Ordering::Acquire) > 0 {
+                std::thread::sleep(std::time::Duration::from_micros(100));
+                spins += 1;
+                if spins > 10_000 {
+                    // 1-second budget exceeded; bail to avoid deadlock.
+                    // The race window reopens but the run continues.
+                    tracing::warn!(
+                        "ExpertPool::drain_io: in_flight stuck >1s ({}); proceeding",
+                        counter.load(Ordering::Relaxed)
+                    );
+                    return;
+                }
+            }
         }
     }
 
@@ -1748,6 +1802,12 @@ impl ExpertPool {
                         .min()
                         .unwrap_or(0)
                 });
+                // Phase 7 (valgrind fix): drain in-flight IoPool tasks
+                // before releasing the victim's slot. Without this, a
+                // queued pread for `victim` can write into the slot
+                // after we reassign it to `layer_idx`, corrupting
+                // the new layer's data mid-compute.
+                self.drain_io();
                 self.evictions.fetch_add(1, Ordering::Relaxed);
                 self.release_layer(victim);
                 let slot = self.free_slots.pop().expect("pool exhausted after eviction");
@@ -2191,9 +2251,8 @@ impl HypuraBuftController {
         tracing::info!("Released loading buffer, pool active");
 
         let pool = ExpertPool::new(pool_base, pool_size, slot_size);
-
-        // Store tensor_ptrs in the pool for later data pointer updates
-        // (handled via PrefetchState.tensor_ptrs instead)
+        // Phase 7 (valgrind fix): in_flight attach happens later in
+        // PrefetchState::start_io_pool after this pool is stored.
 
         Ok(pool)
     }

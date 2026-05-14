@@ -10,6 +10,15 @@ description = "Storage-tier-aware LLM inference scheduler"
 license = "MIT"
 default-run = "hypura"
 
+# Phase 7 (valgrind investigation): release-with-debuginfo profile so
+# Rust frames have line numbers under gdb / valgrind without paying the
+# 10-100x compute cost of full debug mode. Pair with HYPURA_DEBUG_LLAMA=1
+# at build time to also get C++ symbols from vendored llama.cpp.
+[profile.release-debug]
+inherits = "release"
+debug = "full"
+strip = false
+
 [[bin]]
 name = "hypura"
 path = "src/main.rs"
