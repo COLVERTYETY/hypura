@@ -1,0 +1,51 @@
+{
+  "timestamp": "2026-05-14T00:54:21.994343519+00:00",
+  "model": {
+    "name": "Llama-3.3-70B-Instruct-Q4_K_M",
+    "architecture": "llama",
+    "params": "70.6B",
+    "quant": "Q4K",
+    "size_gb": 39.59288048744202
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 7.805771112442017,
+    "ram_gb": 0.0,
+    "nvme_gb": 31.787109375
+  },
+  "config": {
+    "context": 512,
+    "max_tokens": 8,
+    "prompt": "Write a short paragraph about artificial intelligence.",
+    "n_gpu_layers": 81
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 25249.408351,
+    "prompt_tokens": 9,
+    "tok_per_sec": 0.05868131210810571,
+    "tokens_generated": 8,
+    "wall_time_ms": 187218.523075,
+    "streaming": {
+      "nvme_bytes_read": 334061371392,
+      "nvme_preads": 2352,
+      "nvme_throughput_mbps_aggregate": 2002.908924688677,
+      "nvme_pread_latency_us_mean": 67628,
+      "nvme_pread_latency_us_max": 224939,
+      "iopool_queue_depth_mean": 38.00127551020408,
+      "iopool_queue_depth_max": 44,
+      "pool_hit_rate": 0.0,
+      "pool_admissions": 2031,
+      "pool_evictions": 281,
+      "prefetch_lookahead_actual_mean": 7.0,
+      "prefetch_ops_issued": 1188,
+      "prefetch_ops_wasted": 0
+    }
+  },
+  "speedup": null
+}
