@@ -26,6 +26,12 @@ pub struct NeuronCache {
     /// Cache statistics.
     pub hits: u64,
     pub misses: u64,
+    /// Per-layer hit / miss tallies. `hits_by_layer[L]` is the count
+    /// of `is_loaded(L, _, _)` calls that returned `true`. Used to
+    /// produce roadmap3 §3 per-layer hit-rate distribution after a
+    /// run; emitted as part of the runtime_stats JSON sidecar.
+    pub hits_by_layer: HashMap<u32, u64>,
+    pub misses_by_layer: HashMap<u32, u64>,
 }
 
 impl NeuronCache {
@@ -36,23 +42,39 @@ impl NeuronCache {
             capacity,
             hits: 0,
             misses: 0,
+            hits_by_layer: HashMap::new(),
+            misses_by_layer: HashMap::new(),
         }
     }
 
     /// Check if an expert slice is currently loaded (cache hit).
-    /// Promotes the entry to most-recently-used on hit.
+    /// Promotes the entry to most-recently-used on hit AND bumps the
+    /// hits/misses counters. Use [`Self::contains`] for non-counted
+    /// peeks (e.g. an "is everything already there?" early-exit
+    /// pre-flight that must not double-count against the canonical
+    /// lookup made by the actual load path).
     pub fn is_loaded(&mut self, layer: u32, expert_id: u32, tensor_type: ExpertTensorType) -> bool {
         let key = (layer, expert_id, tensor_type);
         if self.entries.contains_key(&key) {
             self.hits += 1;
+            *self.hits_by_layer.entry(layer).or_insert(0) += 1;
             // Promote to MRU
             self.lru_order.retain(|k| *k != key);
             self.lru_order.push_back(key);
             true
         } else {
             self.misses += 1;
+            *self.misses_by_layer.entry(layer).or_insert(0) += 1;
             false
         }
+    }
+
+    /// Non-counted, non-promoting check. Returns true iff the entry is
+    /// currently in the cache. Used by pre-flight decision logic that
+    /// would otherwise double-count cache lookups against the canonical
+    /// `is_loaded` call made by the load path it dispatches to.
+    pub fn contains(&self, layer: u32, expert_id: u32, tensor_type: ExpertTensorType) -> bool {
+        self.entries.contains_key(&(layer, expert_id, tensor_type))
     }
 
     /// Mark an expert slice as loaded. Evicts LRU entry if at capacity.

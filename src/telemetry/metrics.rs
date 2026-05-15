@@ -239,6 +239,10 @@ impl StreamingCounters {
                 / prefetch_samples as f64,
             prefetch_ops_issued: self.prefetch_ops_issued.load(Ordering::Relaxed),
             prefetch_ops_wasted: self.prefetch_ops_wasted.load(Ordering::Relaxed),
+            // Per-layer breakdown is overlayed by the caller (see
+            // PrefetchState::streaming_summary), since it lives in
+            // NeuronCache, not in the IoPool counters.
+            per_layer_hits_misses: std::collections::HashMap::new(),
         }
     }
 }
@@ -259,6 +263,11 @@ pub struct StreamingSummary {
     pub prefetch_lookahead_actual_mean: f64,
     pub prefetch_ops_issued: u64,
     pub prefetch_ops_wasted: u64,
+    /// Per-layer breakdown of cache hits and misses. Empty when no
+    /// MoE expert-streaming activity happened during the run.
+    /// Map: layer_idx -> (hits, misses).
+    #[serde(default)]
+    pub per_layer_hits_misses: std::collections::HashMap<u32, (u64, u64)>,
 }
 
 #[cfg(test)]

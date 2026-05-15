@@ -61,6 +61,27 @@ pub struct GenerationResult {
     /// — that's the empirical baseline P2-D2 / P3-D2 hangs on.
     #[serde(default)]
     pub streaming: Option<crate::telemetry::metrics::StreamingSummary>,
+    /// Time-to-first-token in milliseconds (cold-start cost). Includes
+    /// all setup that happens between the sampler's first call and the
+    /// first decoded token's piece being available. Reported separately
+    /// from `tok_per_sec_avg` so long-context measurements can isolate
+    /// cold-start from steady-state throughput.
+    #[serde(default)]
+    pub time_to_first_token_ms: f64,
+    /// Steady-state decode tok/s, computed after dropping the first
+    /// `warmup_tokens` of generated tokens. For runs where
+    /// `tokens_generated <= warmup_tokens` this is 0.0.
+    #[serde(default)]
+    pub tok_per_sec_steady: f64,
+    /// Number of warmup tokens dropped to compute `tok_per_sec_steady`.
+    #[serde(default)]
+    pub warmup_tokens: u32,
+    /// Per-decode-token wall time in milliseconds. Indexed by
+    /// generation order (token 0 is the first generated). Empty when
+    /// the generator did not record per-token latencies. Useful for
+    /// computing arbitrary percentiles / histograms after the fact.
+    #[serde(default)]
+    pub decode_token_ms: Vec<f64>,
 }
 
 /// A loaded model that can serve multiple generation requests.
@@ -415,6 +436,10 @@ pub fn generate_from_loaded(
         prompt_eval_ms: prompt_ms,
         perf,
         streaming: None,
+        time_to_first_token_ms: 0.0,
+        tok_per_sec_steady: avg_tps,
+        warmup_tokens: 0,
+        decode_token_ms: Vec::new(),
     })
 }
 
@@ -635,6 +660,10 @@ pub fn generate_blocking(
         prompt_eval_ms: prompt_ms,
         perf,
         streaming: None,
+        time_to_first_token_ms: 0.0,
+        tok_per_sec_steady: avg_tps,
+        warmup_tokens: 0,
+        decode_token_ms: Vec::new(),
     })
 }
 
@@ -1128,10 +1157,19 @@ pub fn generate_with_nvme_scheduling(
         kv_mgr.set_position(prompt_len);
     }
 
-    // Generation loop with active prefetch/release
+    // Generation loop with active prefetch/release.
+    // `per_token_ms` captures the wall-clock cost of producing each
+    // generated token (sample + decode + everything else in the loop
+    // body except the final emit). Used by the bench harness to
+    // report time-to-first-token and steady-state decode tok/s
+    // (post-warmup) separately from the aggregate average — critical
+    // for long-context measurements where first-token cold start
+    // amortises but is still useful to see.
     let mut generated_text = String::new();
     let mut n_generated: u32 = 0;
     let gen_start = Instant::now();
+    let mut per_token_ms: Vec<f64> = Vec::with_capacity(config.sampling.max_tokens as usize);
+    let mut token_iter_start = gen_start;
 
     for _ in 0..config.sampling.max_tokens {
         let token_id = sampler.sample(&mut ctx, -1);
@@ -1140,6 +1178,8 @@ pub fn generate_with_nvme_scheduling(
 
         n_generated += 1;
         generated_text.push_str(&piece);
+        per_token_ms.push(token_iter_start.elapsed().as_secs_f64() * 1000.0);
+        token_iter_start = Instant::now();
 
         let elapsed = gen_start.elapsed().as_secs_f64();
         let tok_per_sec = if elapsed > 0.0 {
@@ -1165,7 +1205,16 @@ pub fn generate_with_nvme_scheduling(
             break;
         }
 
-        if is_eog {
+        // `HYPURA_IGNORE_EOG=1` overrides natural completion to force
+        // `--max-tokens` to actually generate that many tokens. Used by
+        // the long-context bench protocol so a self-terminating prompt
+        // does not give an artificially short decode-time sample. The
+        // emitted tokens after EOS are not meaningful as text — they
+        // are perf samples only.
+        let ignore_eog = std::env::var("HYPURA_IGNORE_EOG")
+            .map(|v| v == "1" || v == "true" || v == "on")
+            .unwrap_or(false);
+        if is_eog && !ignore_eog {
             break;
         }
 
@@ -1244,6 +1293,25 @@ pub fn generate_with_nvme_scheduling(
         let has_cache_traffic =
             snap.pool_admissions > 0 || snap.pool_evictions > 0;
         if has_cache_traffic {
+            let per_layer: std::collections::HashMap<u32, crate::telemetry::runtime_stats::PerLayerStats> =
+                snap.per_layer_hits_misses
+                    .iter()
+                    .map(|(&l, &(h, m))| {
+                        (l, crate::telemetry::runtime_stats::PerLayerStats { hits: h, misses: m })
+                    })
+                    .collect();
+            let pool_bytes = prefetch_state
+                .expert_pool
+                .lock()
+                .ok()
+                .and_then(|p| p.as_ref().map(|x| x.pool_size as u64))
+                .unwrap_or(0);
+            let pool_slots = prefetch_state
+                .expert_pool
+                .lock()
+                .ok()
+                .and_then(|p| p.as_ref().map(|x| x.num_slots as u32))
+                .unwrap_or(0);
             let stats = crate::telemetry::runtime_stats::RuntimeStats {
                 moe_cache_hit_rate: snap.pool_hit_rate,
                 pool_admissions: snap.pool_admissions,
@@ -1253,6 +1321,12 @@ pub fn generate_with_nvme_scheduling(
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0),
+                per_layer,
+                prompt_tokens: prompt_len,
+                generated_tokens: n_generated,
+                memory_budget_bytes: total_ram,
+                pool_bytes,
+                pool_slots,
             };
             crate::telemetry::runtime_stats::save(model_path, &stats);
         }
@@ -1325,6 +1399,31 @@ pub fn generate_with_nvme_scheduling(
         0.0
     };
 
+    // Steady-state tok/s: drop the first `warmup_tokens` from
+    // `per_token_ms` and average the rest. The warmup count comes from
+    // `HYPURA_WARMUP_TOKENS` (default 32); long runs amortise the
+    // cold-start cost out, but reporting both is the only honest way
+    // to tell the bench harness which number to compare against.
+    let warmup: u32 = std::env::var("HYPURA_WARMUP_TOKENS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(32);
+    let ttft_ms = per_token_ms.first().copied().unwrap_or(0.0);
+    let steady_tps = if (per_token_ms.len() as u32) > warmup && warmup > 0 {
+        let tail = &per_token_ms[warmup as usize..];
+        let sum_ms: f64 = tail.iter().sum();
+        if sum_ms > 0.0 {
+            (tail.len() as f64) / (sum_ms / 1000.0)
+        } else {
+            0.0
+        }
+    } else if !per_token_ms.is_empty() && per_token_ms.iter().sum::<f64>() > 0.0 {
+        // Run too short for warmup-discard; fall back to plain average.
+        avg_tps
+    } else {
+        0.0
+    };
+
     Ok(GenerationResult {
         text: generated_text,
         tokens_generated: n_generated,
@@ -1333,6 +1432,10 @@ pub fn generate_with_nvme_scheduling(
         prompt_eval_ms: prompt_ms,
         perf,
         streaming: streaming_snapshot,
+        time_to_first_token_ms: ttft_ms,
+        tok_per_sec_steady: steady_tps,
+        warmup_tokens: warmup,
+        decode_token_ms: per_token_ms,
     })
 }
 

@@ -13,9 +13,27 @@
 //! [`crate::scheduler::cost_model::effective_moe_cache_hit_rate`]) and
 //! uses the measured rate instead of the static constant.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PerLayerStats {
+    pub hits: u64,
+    pub misses: u64,
+}
+
+impl PerLayerStats {
+    pub fn hit_rate(&self) -> f64 {
+        let total = self.hits + self.misses;
+        if total == 0 {
+            0.0
+        } else {
+            self.hits as f64 / total as f64
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeStats {
@@ -30,6 +48,29 @@ pub struct RuntimeStats {
     pub tok_per_sec: f64,
     /// Unix epoch seconds at which the snapshot was written.
     pub timestamp_secs: u64,
+    /// Per-layer hit/miss breakdown (roadmap3 §3). Allows us to see
+    /// the *shape* of the hit-rate distribution (uniform vs one bad
+    /// layer vs monotone with depth), which is the high-information
+    /// signal for deciding between eviction-policy work and cap-
+    /// allocation work. Optional for back-compat with old sidecars.
+    #[serde(default)]
+    pub per_layer: HashMap<u32, PerLayerStats>,
+    /// Prompt + generation token counts for the run that produced
+    /// these stats. Critical context — a hit rate measured at
+    /// `prefill=2, decode=8` is not comparable to one at
+    /// `prefill=2048, decode=1024`. Optional for back-compat.
+    #[serde(default)]
+    pub prompt_tokens: u32,
+    #[serde(default)]
+    pub generated_tokens: u32,
+    /// Memory budget the run was sized for (bytes).
+    #[serde(default)]
+    pub memory_budget_bytes: u64,
+    /// Pool sizing actually used (bytes / slots).
+    #[serde(default)]
+    pub pool_bytes: u64,
+    #[serde(default)]
+    pub pool_slots: u32,
 }
 
 /// Compute the canonical path for this model's runtime_stats file.
@@ -109,6 +150,12 @@ mod tests {
             pool_evictions: 50,
             tok_per_sec: 12.5,
             timestamp_secs: 1234,
+            per_layer: HashMap::new(),
+            prompt_tokens: 0,
+            generated_tokens: 0,
+            memory_budget_bytes: 0,
+            pool_bytes: 0,
+            pool_slots: 0,
         };
         save(&model, &stats);
         let loaded = load(&model).expect("expected loaded stats");

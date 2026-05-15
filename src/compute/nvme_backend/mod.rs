@@ -529,20 +529,33 @@ impl PrefetchState {
         };
 
         // Bail if pool isn't active.
-        let (pool_base, pool_size, slot_offsets) = {
+        let (pool_base, pool_size, slot_offsets, evicted_layers) = {
             let mut pool = lock_or_recover(&self.expert_pool, "PrefetchState.expert_pool");
             let pool = match pool.as_mut() {
                 Some(p) => p,
                 None => return,
             };
             // Don't allocate a slot if the target layer already has one.
-            // allocate_layer returns existing offsets when present.
+            // allocate_layer_with_hint returns existing offsets + empty evicted
+            // list when the layer is already mapped.
             let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
             let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
-            let slot_offsets =
-                pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active);
-            (pool.pool_base, pool.pool_size, slot_offsets)
+            let (slot_offsets, evicted) = pool.allocate_layer_with_hint(
+                layer_idx,
+                layouts.len(),
+                current_layer,
+                prev_active,
+                &[],
+            );
+            (pool.pool_base, pool.pool_size, slot_offsets, evicted)
         };
+        // Sync cache state with pool eviction reality.
+        if !evicted_layers.is_empty() {
+            let mut cache = lock_or_recover(&self.neuron_cache, "PrefetchState.neuron_cache");
+            for el in &evicted_layers {
+                cache.evict_layer(*el);
+            }
+        }
 
         // Determine which experts actually need I/O (cache miss probe).
         // Build task_pairs with cache_marks deferred to worker.
@@ -849,6 +862,17 @@ impl PrefetchState {
             let misses = cache.misses;
             let total = (hits + misses).max(1);
             snap.pool_hit_rate = hits as f64 / total as f64;
+
+            // Per-layer breakdown for the runtime_stats JSON sidecar
+            // (roadmap3 §3 — distribution shape across layers is the
+            // high-information signal beyond the aggregate mean).
+            for (&l, &h) in &cache.hits_by_layer {
+                let m = cache.misses_by_layer.get(&l).copied().unwrap_or(0);
+                snap.per_layer_hits_misses.insert(l, (h, m));
+            }
+            for (&l, &m) in &cache.misses_by_layer {
+                snap.per_layer_hits_misses.entry(l).or_insert((0, m));
+            }
         }
 
         // Overlay ExpertPool admissions / evictions (P3-D1.2). Ratio
@@ -911,22 +935,24 @@ impl PrefetchState {
         let tracing_on = self.trace_enabled.load(Ordering::Relaxed);
         let use_pool = self.expert_pool.lock().unwrap().is_some();
 
-        // Check which experts need loading (cache misses)
+        // Pre-flight: does anything need loading? Uses the non-counting
+        // `contains` so this dispatch decision does not pollute the
+        // canonical hit/miss counts that the actual load path will
+        // record below. Early-exit on first miss is fine here because
+        // we are NOT measuring a hit rate via this loop — we are
+        // deciding whether to invoke the loader at all.
         let needs_load = {
-            let mut cache = self.neuron_cache.lock().unwrap();
+            let cache = self.neuron_cache.lock().unwrap();
             let mut missing = false;
             if let Some(layouts) = self.expert_layouts.get(&layer_idx) {
-                for &eid in expert_ids {
+                'outer: for &eid in expert_ids {
                     for layout in layouts {
                         let tt = ExpertTensorType::from_name(&layout.tensor_name)
                             .unwrap_or(ExpertTensorType::Gate);
-                        if !cache.is_loaded(layer_idx, eid, tt) {
+                        if !cache.contains(layer_idx, eid, tt) {
                             missing = true;
-                            break;
+                            break 'outer;
                         }
-                    }
-                    if missing {
-                        break;
                     }
                 }
             }
@@ -1036,27 +1062,29 @@ impl PrefetchState {
         let (pool_base, pool_size, slot_offsets, evicted_layers) = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
-            let evicted_layers: Vec<u32> = pool
-                .layer_slots
-                .keys()
-                .copied()
-                .filter(|&l| {
-                    l != layer_idx
-                        && l != current_layer
-                        && pool.free_slots.len() < layouts.len()
-                })
-                .collect();
-            let slot_offsets = pool.allocate_layer_with_hint(
+            // allocate_layer_with_hint returns the layers actually
+            // evicted by this call. We previously *speculatively*
+            // pre-computed `evicted_layers` from the set of candidates
+            // and then evicted their NeuronCache entries before the
+            // allocator ran — which de-synced cache from pool whenever
+            // the allocator picked a smaller subset than our prediction.
+            // The cache then reported false misses for layers whose
+            // data was still resident, causing redundant preads and a
+            // misleadingly low `pool_hit_rate` metric.
+            let (slot_offsets, evicted) = pool.allocate_layer_with_hint(
                 layer_idx,
                 layouts.len(),
                 current_layer,
                 prev_active,
                 &keep_hint,
             );
-            (pool.pool_base, pool.pool_size, slot_offsets, evicted_layers)
+            (pool.pool_base, pool.pool_size, slot_offsets, evicted)
         };
-        for el in &evicted_layers {
-            self.neuron_cache.lock().unwrap().evict_layer(*el);
+        if !evicted_layers.is_empty() {
+            let mut cache = self.neuron_cache.lock().unwrap();
+            for el in &evicted_layers {
+                cache.evict_layer(*el);
+            }
         }
 
         // Rewrite tensor->data pointers to pool slots (single critical section).
@@ -2132,10 +2160,7 @@ impl ExpertPool {
     /// 2-layer sliding window `(current_layer, prev_active_layer)` from
     /// PrefetchState's atomics. Neither layer is evicted because both
     /// may still be referenced by in-flight ggml compute (current
-    /// directly, prev via residual / attention paths). The Phase A
-    /// per-layer refcount + token-boundary clear hack is gone —
-    /// `current_layer` + `prev_active_layer` are read straight from
-    /// AtomicI32 with no mutex.
+    /// directly, prev via residual / attention paths).
     pub fn allocate_layer(
         &mut self,
         layer_idx: u32,
@@ -2143,24 +2168,25 @@ impl ExpertPool {
         current_layer: u32,
         prev_active_layer: i32,
     ) -> Vec<usize> {
-        self.allocate_layer_with_hint(
+        let (offsets, _evicted) = self.allocate_layer_with_hint(
             layer_idx,
             num_tensors,
             current_layer,
             prev_active_layer,
             &[],
-        )
+        );
+        offsets
     }
 
     /// Allocate slots, preferring NOT to evict layers in `keep_hint`.
     ///
-    /// Step 8: co-activation-aware eviction. `keep_hint` is a list of
-    /// upcoming-likely-active layer indices (computed from the
-    /// co-activation matrix by the caller). When the pool is full and
-    /// we must evict, victims that are NOT in `keep_hint` are preferred;
-    /// only when every evictable layer is in the hint do we fall back
-    /// to the historical "lowest layer index" tiebreaker. The 2-layer
-    /// compute-window safety filter still applies first.
+    /// Returns `(slot_offsets, evicted_layers)`. The second member
+    /// names every layer whose slots were actually reassigned during
+    /// this call so the caller can synchronise dependent state
+    /// (e.g. `NeuronCache::evict_layer`) with the pool's truth —
+    /// closes the cache/pool desync bug where callers were
+    /// speculatively pre-evicting cache entries for candidates the
+    /// allocator did not actually choose.
     pub fn allocate_layer_with_hint(
         &mut self,
         layer_idx: u32,
@@ -2168,12 +2194,13 @@ impl ExpertPool {
         current_layer: u32,
         prev_active_layer: i32,
         keep_hint: &[u32],
-    ) -> Vec<usize> {
+    ) -> (Vec<usize>, Vec<u32>) {
         if let Some(existing) = self.layer_slots.get(&layer_idx) {
-            return existing.iter().map(|&s| s * self.slot_size).collect();
+            return (existing.iter().map(|&s| s * self.slot_size).collect(), Vec::new());
         }
 
         let mut slots = Vec::with_capacity(num_tensors);
+        let mut evicted: Vec<u32> = Vec::new();
         for _ in 0..num_tensors {
             if let Some(slot) = self.free_slots.pop() {
                 slots.push(slot);
@@ -2224,6 +2251,14 @@ impl ExpertPool {
                 self.drain_io();
                 self.evictions.fetch_add(1, Ordering::Relaxed);
                 self.release_layer(victim);
+                // Only emit `victim` to `evicted` once even if multiple
+                // slots are taken from the same layer — release_layer
+                // frees ALL of victim's slots at once, so subsequent
+                // iterations will pop from `free_slots` without
+                // re-evicting.
+                if !evicted.contains(&victim) {
+                    evicted.push(victim);
+                }
                 let slot = self.free_slots.pop().expect("pool exhausted after eviction");
                 slots.push(slot);
             }
@@ -2232,7 +2267,7 @@ impl ExpertPool {
             .fetch_add(num_tensors as u64, Ordering::Relaxed);
         let offsets: Vec<usize> = slots.iter().map(|&s| s * self.slot_size).collect();
         self.layer_slots.insert(layer_idx, slots);
-        offsets
+        (offsets, evicted)
     }
 
     /// Release a layer's slots back to the free list.

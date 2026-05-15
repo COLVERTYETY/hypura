@@ -299,29 +299,47 @@ impl MemoryBudget {
     /// Compute dynamic pool slot count based on available memory.
     /// Returns a slot count clamped between `min_slots` and `max_slots`.
     ///
-    /// Step 4: when `HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER` is set the
-    /// upper clamp is widened by that factor. Default 1.0 = upstream.
+    /// Sizing precedence (highest to lowest):
+    /// 1. `HYPURA_EXPERT_POOL_BUDGET_GB` (explicit, decouples pool from
+    ///    KV/context pressure) — pool sized to fit `pool_budget /
+    ///    slot_size` slots, still hard-capped at `safe_available` so
+    ///    the system cannot allocate beyond physical RAM.
+    /// 2. Default fallback: `slots_from_memory = available × 75% /
+    ///    slot_size`. The 25% margin reserves headroom for KV growth,
+    ///    scratch buffers, kernel page cache during streaming, and
+    ///    loading-buffer transients. Without this margin a Mixtral
+    ///    16 GB run sized the pool to ~11.6 GB of a 12.9 GB
+    ///    post-overhead budget and immediately drowned in major page
+    ///    faults (117 GB of file I/O for 8 tokens).
     ///
-    /// `slots_from_memory` is now `available × 75% / slot_size` rather
-    /// than `available / slot_size`. The 25% margin reserves headroom
-    /// for KV growth, scratch buffers, kernel page cache during
-    /// streaming, and the loading-buffer transient. Without this margin
-    /// a Mixtral 16 GB run sized the pool to ~11.6 GB of a 12.9 GB
-    /// post-overhead budget and immediately drowned in major page
-    /// faults (117 GB of file I/O for 8 tokens). Multiplier still
-    /// applies after the margin so users with extra memory can dial
-    /// it back up.
+    /// `HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER` then widens the upper
+    /// clamp by its factor (default 1.0). Both knobs compose; the
+    /// memory-derived size always wins as the ceiling.
     pub fn pool_slots(&self, slot_size: u64, min_slots: usize, max_slots: usize) -> usize {
         if slot_size == 0 {
             return min_slots;
         }
-        let multiplier =
-            crate::config::IntelDeviations::resolve().expert_pool_slots_multiplier;
+        let dev = crate::config::IntelDeviations::resolve();
+        let multiplier = dev.expert_pool_slots_multiplier;
         let effective_max = ((max_slots as f32) * multiplier).round() as usize;
         let effective_max = effective_max.max(min_slots);
         let safe_available = self.available * 3 / 4;
-        let slots_from_memory = (safe_available / slot_size) as usize;
-        slots_from_memory.clamp(min_slots, effective_max)
+        let slots_safe_cap = (safe_available / slot_size) as usize;
+        let slots_from_budget = match dev.expert_pool_budget_bytes {
+            Some(b) => {
+                let from_budget = (b / slot_size) as usize;
+                // Honour the user's reservation as a HARD floor that
+                // ignores the implicit safety margin (the user has
+                // already opted in to spending memory on the pool).
+                // Still clip at `available / slot_size` (no margin)
+                // so we cannot physically overflow.
+                let from_budget_floor =
+                    (self.available / slot_size).min(from_budget as u64) as usize;
+                from_budget_floor
+            }
+            None => slots_safe_cap,
+        };
+        slots_from_budget.clamp(min_slots, effective_max)
     }
 }
 

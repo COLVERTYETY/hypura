@@ -138,6 +138,14 @@ pub struct IntelDeviations {
     /// 1.0 = upstream; the D2 "sizing bug" verdict would set this to
     /// e.g. 2.0 or 4.0 to widen the pool. Bounded [0.25, 8.0].
     pub expert_pool_slots_multiplier: f32,
+    /// Explicit expert-pool reservation (bytes). When `Some(b)`,
+    /// the pool is sized to fit `b` bytes regardless of the runtime
+    /// KV-cache / context-length pressure. Without this knob the pool
+    /// implicitly shrinks when KV grows (since both share `available`),
+    /// which makes cache-policy A/B sweeps incomparable across
+    /// different `--context` values. `None` = upstream behaviour:
+    /// pool gets a fraction of available memory.
+    pub expert_pool_budget_bytes: Option<u64>,
 }
 
 impl Default for IntelDeviations {
@@ -151,6 +159,7 @@ impl Default for IntelDeviations {
             iopool_min_block_size: None,
             expert_pool_role_admission: false,
             expert_pool_slots_multiplier: 1.0,
+            expert_pool_budget_bytes: None,
         }
     }
 }
@@ -231,6 +240,9 @@ impl IntelDeviations {
         if let Some(v) = env.expert_pool_slots_multiplier {
             base.expert_pool_slots_multiplier = v;
         }
+        if let Some(gb) = env.expert_pool_budget_gb {
+            base.expert_pool_budget_bytes = Some((gb * (1u64 << 30) as f64) as u64);
+        }
         base
     }
 
@@ -252,6 +264,7 @@ impl IntelDeviations {
             || self.iopool_min_block_size.is_some()
             || self.expert_pool_role_admission
             || (self.expert_pool_slots_multiplier - 1.0).abs() > f32::EPSILON
+            || self.expert_pool_budget_bytes.is_some()
     }
 }
 
@@ -271,6 +284,7 @@ pub struct EnvLayer {
     pub iopool_min_block_size: Option<usize>,
     pub expert_pool_role_admission: Option<bool>,
     pub expert_pool_slots_multiplier: Option<f32>,
+    pub expert_pool_budget_gb: Option<f64>,
 }
 
 impl EnvLayer {
@@ -359,6 +373,14 @@ impl EnvLayer {
                 Ok(m) if (0.25..=8.0).contains(&m) => e.expert_pool_slots_multiplier = Some(m),
                 _ => tracing::warn!(
                     "HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER={v:?} not in [0.25, 8.0]; ignoring"
+                ),
+            }
+        }
+        if let Ok(v) = env::var("HYPURA_EXPERT_POOL_BUDGET_GB") {
+            match v.parse::<f64>() {
+                Ok(gb) if gb > 0.0 => e.expert_pool_budget_gb = Some(gb),
+                _ => tracing::warn!(
+                    "HYPURA_EXPERT_POOL_BUDGET_GB={v:?} not a positive float; ignoring"
                 ),
             }
         }

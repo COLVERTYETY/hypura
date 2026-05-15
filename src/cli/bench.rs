@@ -310,6 +310,10 @@ async fn run_async(
             tokens_generated: r.tokens_generated,
             wall_time_ms: *wall,
             streaming: r.streaming.clone(),
+            time_to_first_token_ms: r.time_to_first_token_ms,
+            tok_per_sec_steady: r.tok_per_sec_steady,
+            warmup_tokens: r.warmup_tokens,
+            decode_token_ms: r.decode_token_ms.clone(),
         }),
         hypura: RunResult {
             prompt_eval_ms: hypura_result.prompt_eval_ms,
@@ -318,6 +322,10 @@ async fn run_async(
             tokens_generated: hypura_result.tokens_generated,
             wall_time_ms: hypura_wall_ms,
             streaming: hypura_result.streaming.clone(),
+            time_to_first_token_ms: hypura_result.time_to_first_token_ms,
+            tok_per_sec_steady: hypura_result.tok_per_sec_steady,
+            warmup_tokens: hypura_result.warmup_tokens,
+            decode_token_ms: hypura_result.decode_token_ms.clone(),
         },
         speedup: baseline_result
             .as_ref()
@@ -384,8 +392,24 @@ fn print_run_result(_label: &str, result: &GenerationResult, wall_ms: f64) {
     } else {
         0.0
     };
-    println!("    Prompt eval:    {:.1}s ({:.1} tok/s)", result.prompt_eval_ms / 1000.0, prompt_tps);
-    println!("    Generation:     {:.1} tok/s ({} tokens)", result.tok_per_sec_avg, result.tokens_generated);
+    println!("    Prompt eval:    {:.1}s ({:.1} tok/s prefill)", result.prompt_eval_ms / 1000.0, prompt_tps);
+    println!("    Generation:     {:.1} tok/s avg ({} tokens)", result.tok_per_sec_avg, result.tokens_generated);
+    if result.warmup_tokens > 0 && result.tokens_generated > result.warmup_tokens {
+        println!(
+            "    Decode steady:  {:.1} tok/s (post-warmup, dropped first {})",
+            result.tok_per_sec_steady, result.warmup_tokens,
+        );
+    }
+    if result.time_to_first_token_ms > 0.0 {
+        println!("    TTFT:           {:.0} ms", result.time_to_first_token_ms);
+    }
+    if !result.decode_token_ms.is_empty() {
+        let mut sorted = result.decode_token_ms.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let p50 = sorted[sorted.len() / 2];
+        let p95 = sorted[sorted.len() * 95 / 100];
+        println!("    Decode p50/p95: {:.0} / {:.0} ms", p50, p95);
+    }
     println!("    Wall time:      {:.1}s", wall_ms / 1000.0);
     println!();
 }
@@ -452,6 +476,23 @@ struct RunResult {
     /// `phase8_logs/*.json` payload root for the D2/D3 diagnosis loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     streaming: Option<hypura::telemetry::metrics::StreamingSummary>,
+    /// Time-to-first-token (ms). Cold-start cost; reported separately
+    /// from sustained tok/s so the bench harness can distinguish
+    /// first-token latency from steady-state throughput.
+    #[serde(default)]
+    time_to_first_token_ms: f64,
+    /// Steady-state decode tok/s (post-warmup). The bench reads
+    /// `HYPURA_WARMUP_TOKENS` (default 32) to size the warmup window.
+    #[serde(default)]
+    tok_per_sec_steady: f64,
+    /// Number of warmup tokens dropped to compute the steady metric.
+    #[serde(default)]
+    warmup_tokens: u32,
+    /// Per-decode-token wall time in milliseconds (for percentile /
+    /// histogram analysis after the fact). Skipped from serialisation
+    /// when empty to keep small-run JSON tidy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    decode_token_ms: Vec<f64>,
 }
 
 fn save_benchmark_result(result: &BenchmarkResult) -> anyhow::Result<()> {
