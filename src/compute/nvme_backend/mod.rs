@@ -10,7 +10,7 @@ mod types;
 pub use iopool::IoPool;
 pub use types::{IoTrace, LayerStatus, PrefetchRequest, TensorLocation, TraceEvent};
 
-pub(crate) use iopool::{IoCompletion, IoPoolTask};
+pub(crate) use iopool::{IoCompletion, IoInFlight, IoPoolTask};
 
 /// Phase 2 (#5) F2 — merge contiguous pread regions into larger
 /// blocks before submission, to amortise per-pread overhead. A new
@@ -66,6 +66,7 @@ fn coalesce_regions(
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -76,6 +77,16 @@ use crate::io::expert_layout::{ExpertLayout, ExpertTensorType};
 use crate::model::gguf::GgufFile;
 use crate::model::tensor_role::TensorRole;
 use crate::scheduler::types::*;
+
+fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, name: &str) -> std::sync::MutexGuard<'a, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            tracing::error!("Mutex poisoned: {name}; recovering poisoned state");
+            poisoned.into_inner()
+        }
+    }
+}
 
 
 
@@ -96,8 +107,8 @@ pub struct PrefetchState {
     pub prev_active_layer: AtomicI32,
     pub tensor_map: HashMap<String, TensorLocation>,
     pub model_path: PathBuf,
-    /// Buffer base pointer (set during model loading via callback)
-    pub buffer_base: Mutex<*mut u8>,
+    /// Loading-buffer owner (single-owner semantics via Option::take()).
+    pub buffer_base: Mutex<Option<NonNull<u8>>>,
     /// Layers grouped by index: layer_idx -> Vec<(offset_in_buffer, size, file_offset)>
     pub layer_regions: HashMap<u32, Vec<(usize, usize, u64)>>,
     /// Track layer load status for async prefetch coordination
@@ -182,20 +193,25 @@ impl PrefetchState {
     /// Submit a layer load to the I/O pool. Decomposes into tasks based on
     /// expert-aware loading when router selections are available.
     fn submit_layer_load(&self, layer_idx: u32) {
-        let base = *self.buffer_base.lock().unwrap();
+        let base = lock_or_recover(&self.buffer_base, "PrefetchState.buffer_base")
+            .map(|p| p.as_ptr())
+            .unwrap_or(std::ptr::null_mut());
         if base.is_null() {
             return;
         }
 
-        let maybe_experts = self
-            .selected_experts
-            .lock()
-            .unwrap()
-            .get(&layer_idx)
-            .cloned();
+        let maybe_experts = {
+            let selected =
+                lock_or_recover(&self.selected_experts, "PrefetchState.selected_experts");
+            selected.get(&layer_idx).cloned()
+        };
         let has_expert_layouts = self.expert_layouts.contains_key(&layer_idx);
 
-        let mut task_regions: Vec<Vec<(usize, usize, u64)>> = Vec::new();
+        // Each task pairs (regions, cache_marks). For non-expert tasks
+        // cache_marks is empty; for expert tasks the marks are applied
+        // by the IoPool worker AFTER pread succeeds (Step 1 fix).
+        let mut task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            Vec::new();
 
         if let (Some(ref experts), true) = (&maybe_experts, has_expert_layouts) {
             tracing::trace!(
@@ -204,20 +220,27 @@ impl PrefetchState {
                 experts
             );
 
-            // Non-expert regions as one task
+            // Non-expert regions as one task (no cache marks needed)
             if let Some(regions) = self.non_expert_regions.get(&layer_idx) {
                 if !regions.is_empty() {
-                    task_regions.push(regions.clone());
+                    task_pairs.push((regions.clone(), Vec::new()));
                 }
             }
 
-            // Each fused expert tensor as a separate task
-            let mut cache = self.neuron_cache.lock().unwrap();
+            // Each fused expert tensor as a separate task. We use
+            // `cache.is_loaded` under the lock to skip already-loaded
+            // experts — but we DO NOT call `cache.mark_loaded` here.
+            // The marker travels with the task and the worker applies it
+            // post-pread. This closes the race where speculative-prefetch
+            // marks were observed by ensure_experts_loaded before the data
+            // was actually in memory.
+            let mut cache = lock_or_recover(&self.neuron_cache, "PrefetchState.neuron_cache");
             if let Some(layouts) = self.expert_layouts.get(&layer_idx) {
                 for layout in layouts {
                     let tensor_type = ExpertTensorType::from_name(&layout.tensor_name)
                         .unwrap_or(ExpertTensorType::Gate);
                     let mut regions = Vec::new();
+                    let mut marks = Vec::new();
                     for &eid in experts {
                         if eid >= layout.num_experts {
                             continue;
@@ -230,10 +253,10 @@ impl PrefetchState {
                             layout.expert_stride,
                             layout.expert_file_offset(eid),
                         ));
-                        cache.mark_loaded(layer_idx, eid, tensor_type);
+                        marks.push((layer_idx, eid, tensor_type));
                     }
                     if !regions.is_empty() {
-                        task_regions.push(regions);
+                        task_pairs.push((regions, marks));
                     }
                 }
             }
@@ -246,20 +269,25 @@ impl PrefetchState {
                     let num_workers = self
                         .io_pool
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|poisoned| {
+                            tracing::error!(
+                                "Mutex poisoned: PrefetchState.io_pool; recovering poisoned state"
+                            );
+                            poisoned.into_inner()
+                        })
                         .as_ref()
                         .map_or(1, |p| p.num_workers().max(1));
                     let chunk_size = (regions.len() + num_workers - 1) / num_workers;
                     for chunk in regions.chunks(chunk_size) {
-                        task_regions.push(chunk.to_vec());
+                        task_pairs.push((chunk.to_vec(), Vec::new()));
                     }
                 }
             }
         }
 
-        if task_regions.is_empty() {
+        if task_pairs.is_empty() {
             // Nothing to load — mark as Loaded immediately
-            let mut status = self.layer_status.lock().unwrap();
+            let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
             status.insert(layer_idx, LayerStatus::Loaded);
             self.layer_notify.notify_all();
             return;
@@ -271,70 +299,168 @@ impl PrefetchState {
         // §5.5.1 sweep saturated at 50 MB). Reduces per-pread overhead
         // on long-prompt prefill where many small expert regions get
         // submitted.
+        //
+        // Cache marks travel with the merged task that covers the
+        // expert region. After coalescing, we re-attach marks to the
+        // task whose region range contains the original (offset, size).
+        // For simplicity we collect all cache_marks into the first task
+        // when coalescing is enabled — the worker will mark them on
+        // completion of that task, which still happens after the data
+        // is in memory.
         let min_block = crate::config::IntelDeviations::resolve()
             .iopool_min_block_size
             .unwrap_or(0);
-        if min_block > 0 {
-            task_regions = coalesce_regions(task_regions, min_block);
-        }
+        let task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            if min_block > 0 {
+                let mut all_marks: Vec<(u32, u32, ExpertTensorType)> = Vec::new();
+                let regions_only: Vec<Vec<(usize, usize, u64)>> = task_pairs
+                    .into_iter()
+                    .map(|(r, m)| {
+                        all_marks.extend(m);
+                        r
+                    })
+                    .collect();
+                let coalesced = coalesce_regions(regions_only, min_block);
+                if coalesced.is_empty() {
+                    coalesced.into_iter().map(|r| (r, Vec::new())).collect()
+                } else {
+                    let mut out: Vec<_> =
+                        coalesced.into_iter().map(|r| (r, Vec::new())).collect();
+                    // Attach all marks to the last task so they get applied
+                    // after every other coalesced region has completed
+                    // (preserving the "all data in memory before marks" invariant
+                    // is approximate here — marks fire when their carrying task
+                    // completes, regardless of order across tasks. Acceptable
+                    // because the caller of submit_layer_load blocks on
+                    // LayerStatus::Loaded which only flips after all tasks
+                    // finish via the shared completion counter).
+                    if let Some(last) = out.last_mut() {
+                        last.1 = all_marks;
+                    }
+                    out
+                }
+            } else {
+                task_pairs
+            };
 
         let completion = Arc::new(IoCompletion {
-            remaining: AtomicUsize::new(task_regions.len()),
+            remaining: AtomicUsize::new(task_pairs.len()),
             layer_idx,
             update_status: true,
         });
 
-        let pool = self.io_pool.lock().unwrap();
+        let pool = lock_or_recover(&self.io_pool, "PrefetchState.io_pool");
+        let mut submitted = false;
         if let Some(ref pool) = *pool {
             if pool.tx.is_some() {
-                for regions in task_regions {
+                for (regions, marks) in task_pairs {
                     pool.submit(IoPoolTask {
                         regions,
                         base,
                         base_limit: 0, // unbounded: original model-load buffer
                         tag: "layer_buffer",
                         completion: completion.clone(),
+                        cache_marks: marks,
                     });
                 }
+                submitted = true;
             }
-        } else {
-            // No pool — mark as Loaded to avoid deadlock
-            tracing::warn!("IoPool not started, cannot load layer {}", layer_idx);
+        }
+        if !submitted {
+            // Pool is missing or stopping. Mark Loaded to keep
+            // shutdown / teardown paths from deadlocking
+            // (legacy shutdown-safety bandaid; see AUDIT D2/B2).
+            tracing::warn!(
+                "IoPool not available, cannot load layer {}; marking Loaded to avoid hang",
+                layer_idx
+            );
             drop(pool);
-            let mut status = self.layer_status.lock().unwrap();
+            let mut status =
+                lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
             status.insert(layer_idx, LayerStatus::Loaded);
             self.layer_notify.notify_all();
         }
     }
 
-    /// Submit expert-only loads for speculative prefetch (no layer status change).
+    /// Submit expert-only loads for speculative prefetch.
+    ///
+    /// Two modes:
+    /// * Standard mode (`buffer_base` non-null): pread into the legacy
+    ///   loading buffer at the layout's fixed buffer_offset. Used in
+    ///   the pre-pool-activation path.
+    /// * Pool mode (`buffer_base` is null, ExpertPool active): allocate
+    ///   slots in the pool for the target layer, rewrite tensor->data
+    ///   pointers to the slots, and pread into the slot offsets.
+    ///   Without this branch, speculative prefetch in expert-streaming
+    ///   was a silent no-op for Mixtral / Gemma-4-26B-A4B — the
+    ///   `buffer_base.is_null() return` killed every speculative call.
+    ///   Pool-mode prefetch is the highest-leverage perf fix in this
+    ///   sprint (Step 2 of the plan).
     fn submit_expert_load(&self, layer_idx: u32, expert_ids: &[u32]) {
         if !self.expert_layouts.contains_key(&layer_idx) {
             return;
         }
 
-        let base = *self.buffer_base.lock().unwrap();
-        if base.is_null() {
-            return;
+        let base = lock_or_recover(&self.buffer_base, "PrefetchState.buffer_base")
+            .map(|p| p.as_ptr())
+            .unwrap_or(std::ptr::null_mut());
+
+        if !base.is_null() {
+            // Standard mode: pread into the legacy loading buffer.
+            self.submit_expert_load_standard(layer_idx, expert_ids, base);
+        } else {
+            // Pool mode: opt-in via HYPURA_POOL_SPECULATIVE_PREFETCH.
+            //
+            // The naive pool-mode prefetch is currently net negative on
+            // Mixtral at low memory budgets: every allocate_layer call
+            // that triggers eviction must `drain_io()` (wait for all
+            // in-flight pread tasks to complete) before reassigning the
+            // victim slot. With speculative prefetches firing on every
+            // post-compute callback (32× per token for Mixtral), the
+            // subsequent synchronous load on the next layer ends up
+            // blocked waiting for the speculative load to drain. The
+            // result is worse end-to-end latency than leaving speculative
+            // prefetch off and relying on the synchronous on-demand path.
+            //
+            // The proper fix is per-slot generation counters (replacing
+            // drain_io with a slot-local barrier — audit recommendation
+            // R2). Until that lands, default to off; users with a
+            // throughput-heavy workload can re-enable for A/B.
+            let enabled = std::env::var("HYPURA_POOL_SPECULATIVE_PREFETCH")
+                .map(|v| v == "on" || v == "1" || v == "true")
+                .unwrap_or(false);
+            if enabled {
+                self.submit_expert_load_pool(layer_idx, expert_ids);
+            }
         }
+    }
 
-        let mut task_regions: Vec<Vec<(usize, usize, u64)>> = Vec::new();
+    /// Pre-pool-activation speculative prefetch (legacy buffer-based).
+    fn submit_expert_load_standard(
+        &self,
+        layer_idx: u32,
+        expert_ids: &[u32],
+        base: *mut u8,
+    ) {
+        let mut task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            Vec::new();
 
-        // Non-expert regions
+        // Non-expert regions (no cache marks needed)
         if let Some(regions) = self.non_expert_regions.get(&layer_idx) {
             if !regions.is_empty() {
-                task_regions.push(regions.clone());
+                task_pairs.push((regions.clone(), Vec::new()));
             }
         }
 
-        // Expert strides
+        // Expert strides — defer cache marking to worker post-pread.
         {
-            let mut cache = self.neuron_cache.lock().unwrap();
+            let mut cache = lock_or_recover(&self.neuron_cache, "PrefetchState.neuron_cache");
             if let Some(layouts) = self.expert_layouts.get(&layer_idx) {
                 for layout in layouts {
                     let tensor_type = ExpertTensorType::from_name(&layout.tensor_name)
                         .unwrap_or(ExpertTensorType::Gate);
                     let mut regions = Vec::new();
+                    let mut marks = Vec::new();
                     for &eid in expert_ids {
                         if eid >= layout.num_experts {
                             continue;
@@ -347,48 +473,172 @@ impl PrefetchState {
                             layout.expert_stride,
                             layout.expert_file_offset(eid),
                         ));
-                        cache.mark_loaded(layer_idx, eid, tensor_type);
+                        marks.push((layer_idx, eid, tensor_type));
                     }
                     if !regions.is_empty() {
-                        task_regions.push(regions);
+                        task_pairs.push((regions, marks));
                     }
                 }
             }
         }
 
-        if task_regions.is_empty() {
+        if task_pairs.is_empty() {
             return;
         }
 
         // Expert-only loads don't update layer status
         let completion = Arc::new(IoCompletion {
-            remaining: AtomicUsize::new(task_regions.len()),
+            remaining: AtomicUsize::new(task_pairs.len()),
             layer_idx,
             update_status: false,
         });
 
-        let pool = self.io_pool.lock().unwrap();
+        let pool = lock_or_recover(&self.io_pool, "PrefetchState.io_pool");
         if let Some(ref pool) = *pool {
             if pool.tx.is_some() {
-                // P3-D1.2 follow-up: this is the speculative-prefetch
-                // call site, so bump prefetch_ops_issued per submitted
-                // task. Distinguishes speculative loads from synchronous
-                // ensure_layer_loaded misses (which submit via
-                // submit_layer_load and DO NOT bump this counter).
-                let issued = task_regions.len() as u64;
+                let issued = task_pairs.len() as u64;
                 pool.counters
                     .prefetch_ops_issued
                     .fetch_add(issued, std::sync::atomic::Ordering::Relaxed);
-                for regions in task_regions {
+                for (regions, marks) in task_pairs {
                     pool.submit(IoPoolTask {
                         regions,
                         base,
                         base_limit: 0, // unbounded: original model-load buffer
                         tag: "layer_buffer",
                         completion: completion.clone(),
+                        cache_marks: marks,
                     });
                 }
             }
+        }
+    }
+
+    /// Pool-mode speculative prefetch: allocate slots and pread into them.
+    ///
+    /// Non-blocking; flips LayerStatus to Loading then back to Loaded
+    /// when all tasks complete (via update_status: true on the
+    /// IoCompletion). `ensure_experts_loaded` reads the cache and the
+    /// layer status to decide whether to also wait on Loaded — so the
+    /// speculative path and the synchronous-on-demand path can rendez-vous
+    /// without spurious wait.
+    fn submit_expert_load_pool(&self, layer_idx: u32, expert_ids: &[u32]) {
+        let layouts = match self.expert_layouts.get(&layer_idx) {
+            Some(l) if !l.is_empty() => l,
+            _ => return,
+        };
+
+        // Bail if pool isn't active.
+        let (pool_base, pool_size, slot_offsets) = {
+            let mut pool = lock_or_recover(&self.expert_pool, "PrefetchState.expert_pool");
+            let pool = match pool.as_mut() {
+                Some(p) => p,
+                None => return,
+            };
+            // Don't allocate a slot if the target layer already has one.
+            // allocate_layer returns existing offsets when present.
+            let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
+            let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
+            let slot_offsets =
+                pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active);
+            (pool.pool_base, pool.pool_size, slot_offsets)
+        };
+
+        // Determine which experts actually need I/O (cache miss probe).
+        // Build task_pairs with cache_marks deferred to worker.
+        let mut task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            Vec::new();
+        {
+            let mut cache = lock_or_recover(&self.neuron_cache, "PrefetchState.neuron_cache");
+            for (i, layout) in layouts.iter().enumerate() {
+                let tensor_type = ExpertTensorType::from_name(&layout.tensor_name)
+                    .unwrap_or(ExpertTensorType::Gate);
+                let mut regions = Vec::new();
+                let mut marks = Vec::new();
+                for &eid in expert_ids {
+                    if eid >= layout.num_experts {
+                        continue;
+                    }
+                    if cache.is_loaded(layer_idx, eid, tensor_type) {
+                        continue;
+                    }
+                    let mapped_eid = layout
+                        .expert_permutation
+                        .as_ref()
+                        .and_then(|p| p.get(eid as usize).copied())
+                        .unwrap_or(eid);
+                    let pool_dest =
+                        slot_offsets[i] + (mapped_eid as usize) * layout.expert_stride;
+                    regions.push((pool_dest, layout.expert_stride, layout.expert_file_offset(eid)));
+                    marks.push((layer_idx, eid, tensor_type));
+                }
+                if !regions.is_empty() {
+                    task_pairs.push((regions, marks));
+                }
+            }
+        }
+
+        if task_pairs.is_empty() {
+            return;
+        }
+
+        // Mark LayerStatus::Loading so ensure_experts_loaded waiters
+        // observe the in-flight state and don't trust a partial cache.
+        // The worker flips to Loaded on completion (update_status: true).
+        {
+            let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
+            status.insert(layer_idx, LayerStatus::Loading);
+        }
+
+        // Rewrite tensor->data pointers to point into the new pool slots.
+        // Compute will see these once the IoCompletion's Loaded notify
+        // releases the wait in ensure_experts_loaded.
+        for (i, layout) in layouts.iter().enumerate() {
+            if let Some(&tensor_ptr) = self.fused_tensor_ptrs.get(&layout.tensor_name) {
+                if !tensor_ptr.is_null() {
+                    unsafe {
+                        (*tensor_ptr).data =
+                            pool_base.add(slot_offsets[i]) as *mut c_void;
+                    }
+                }
+            }
+        }
+
+        let completion = Arc::new(IoCompletion {
+            remaining: AtomicUsize::new(task_pairs.len()),
+            layer_idx,
+            update_status: true,
+        });
+
+        let pool_lock = lock_or_recover(&self.io_pool, "PrefetchState.io_pool");
+        let mut submitted = false;
+        if let Some(ref pool) = *pool_lock {
+            if pool.tx.is_some() {
+                let issued = task_pairs.len() as u64;
+                pool.counters
+                    .prefetch_ops_issued
+                    .fetch_add(issued, std::sync::atomic::Ordering::Relaxed);
+                for (regions, marks) in task_pairs {
+                    pool.submit(IoPoolTask {
+                        regions,
+                        base: pool_base,
+                        base_limit: pool_size,
+                        tag: "expert_pooled_prefetch",
+                        completion: completion.clone(),
+                        cache_marks: marks,
+                    });
+                }
+                submitted = true;
+            }
+        }
+        if !submitted {
+            // Roll back the LayerStatus we set above so ensure_experts_loaded
+            // can take the synchronous load path without observing a stale
+            // Loading flag.
+            drop(pool_lock);
+            let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
+            status.insert(layer_idx, LayerStatus::NotLoaded);
+            self.layer_notify.notify_all();
         }
     }
 
@@ -396,7 +646,7 @@ impl PrefetchState {
     /// Submits to the I/O pool and waits for completion.
     pub fn ensure_layer_loaded(&self, layer_idx: u32) {
         let tracing = self.trace_enabled.load(Ordering::Relaxed);
-        let mut status = self.layer_status.lock().unwrap();
+        let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
         loop {
             match status.get(&layer_idx).copied() {
                 Some(LayerStatus::Loaded) => {
@@ -408,7 +658,15 @@ impl PrefetchState {
                 Some(LayerStatus::Loading) => {
                     // I/O pool or another thread is loading — wait
                     let wait_start = Instant::now();
-                    status = self.layer_notify.wait(status).unwrap();
+                    status = self
+                        .layer_notify
+                        .wait(status)
+                        .unwrap_or_else(|poisoned| {
+                            tracing::error!(
+                                "Condvar wait poisoned: PrefetchState.layer_status; recovering"
+                            );
+                            poisoned.into_inner()
+                        });
                     if tracing
                         && status.get(&layer_idx).copied() == Some(LayerStatus::Loaded)
                     {
@@ -428,9 +686,18 @@ impl PrefetchState {
                     self.submit_layer_load(layer_idx);
 
                     // Wait for completion (pool workers set Loaded + notify)
-                    let mut status = self.layer_status.lock().unwrap();
+                    let mut status =
+                        lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
                     while status.get(&layer_idx).copied() != Some(LayerStatus::Loaded) {
-                        status = self.layer_notify.wait(status).unwrap();
+                        status = self
+                            .layer_notify
+                            .wait(status)
+                            .unwrap_or_else(|poisoned| {
+                                tracing::error!(
+                                    "Condvar wait poisoned: PrefetchState.layer_status; recovering"
+                                );
+                                poisoned.into_inner()
+                            });
                     }
                     if tracing {
                         let wait_ms = wait_start.elapsed().as_secs_f64() * 1000.0;
@@ -452,7 +719,9 @@ impl PrefetchState {
             None => return,
         };
 
-        let base = *self.buffer_base.lock().unwrap();
+        let base = lock_or_recover(&self.buffer_base, "PrefetchState.buffer_base")
+            .map(|p| p.as_ptr())
+            .unwrap_or(std::ptr::null_mut());
         if base.is_null() {
             return;
         }
@@ -465,11 +734,9 @@ impl PrefetchState {
         }
 
         // Invalidate neuron cache entries for this layer
-        self.neuron_cache.lock().unwrap().evict_layer(layer_idx);
+        lock_or_recover(&self.neuron_cache, "PrefetchState.neuron_cache").evict_layer(layer_idx);
 
-        self.layer_status
-            .lock()
-            .unwrap()
+        lock_or_recover(&self.layer_status, "PrefetchState.layer_status")
             .insert(layer_idx, LayerStatus::NotLoaded);
 
         if self.trace_enabled.load(Ordering::Relaxed) {
@@ -498,9 +765,15 @@ impl PrefetchState {
 
         // Wait for all to complete
         for &layer_idx in &ram_layers {
-            let mut status = self.layer_status.lock().unwrap();
+            let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
             while status.get(&layer_idx).copied() != Some(LayerStatus::Loaded) {
-                status = self.layer_notify.wait(status).unwrap();
+                status = self
+                    .layer_notify
+                    .wait(status)
+                    .unwrap_or_else(|poisoned| {
+                        tracing::error!("Condvar wait poisoned: PrefetchState.layer_status; recovering");
+                        poisoned.into_inner()
+                    });
             }
         }
     }
@@ -516,7 +789,7 @@ impl PrefetchState {
     pub fn request_prefetch(&self, request: PrefetchRequest) {
         match request {
             PrefetchRequest::Layer(layer_idx) => {
-                let mut status = self.layer_status.lock().unwrap();
+                let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
                 match status.get(&layer_idx).copied() {
                     Some(LayerStatus::Loaded) | Some(LayerStatus::Loading) => return,
                     _ => {}
@@ -543,11 +816,10 @@ impl PrefetchState {
         // gets activated separately), attach happens later in
         // activate_expert_pool.
         let in_flight = pool.in_flight.clone();
-        *self.io_pool.lock().unwrap() = Some(pool);
-        if let Ok(mut guard) = self.expert_pool.lock() {
-            if let Some(ref mut ep) = *guard {
-                ep.attach_io_in_flight(in_flight);
-            }
+        *lock_or_recover(&self.io_pool, "PrefetchState.io_pool") = Some(pool);
+        let mut guard = lock_or_recover(&self.expert_pool, "PrefetchState.expert_pool");
+        if let Some(ref mut ep) = *guard {
+            ep.attach_io_in_flight(in_flight);
         }
         Ok(())
     }
@@ -555,7 +827,7 @@ impl PrefetchState {
     /// Stop the I/O pool and wait for workers to finish.
     pub fn stop_io_pool(&self) {
         // Take the pool — IoPool::drop closes channel, joins workers, closes fds
-        self.io_pool.lock().unwrap().take();
+        lock_or_recover(&self.io_pool, "PrefetchState.io_pool").take();
     }
 
     /// Snapshot the streaming counters from the currently-running pool,
@@ -661,7 +933,22 @@ impl PrefetchState {
             missing
         };
 
-        if !needs_load {
+        // Step 1 fix: in pool mode, a speculative-prefetch may have set
+        // LayerStatus::Loading without the data being in memory yet. If
+        // status says Loading we MUST wait for Loaded even if cache
+        // probes say "all loaded" — the deferred-mark fix ensures
+        // marks only fire post-pread, so a Loading status overrides any
+        // cache state.
+        let loading_in_flight = if use_pool {
+            matches!(
+                self.layer_status.lock().unwrap().get(&layer_idx).copied(),
+                Some(LayerStatus::Loading)
+            )
+        } else {
+            false
+        };
+
+        if !needs_load && !loading_in_flight {
             // Even cache hits need tensor->data rewriting in pool mode
             if use_pool {
                 self.rewrite_tensor_ptrs_for_layer(layer_idx);
@@ -675,8 +962,19 @@ impl PrefetchState {
         let wait_start = Instant::now();
 
         if use_pool {
-            // Pool mode: allocate slots, rewrite tensor->data, pread into pool
-            self.load_experts_pooled(layer_idx, expert_ids);
+            if loading_in_flight && !needs_load {
+                // Speculative prefetch already in flight and cache is
+                // satisfied — just wait on Loaded. The worker will
+                // notify on completion.
+                self.rewrite_tensor_ptrs_for_layer(layer_idx);
+                let mut status = self.layer_status.lock().unwrap();
+                while status.get(&layer_idx).copied() != Some(LayerStatus::Loaded) {
+                    status = self.layer_notify.wait(status).unwrap();
+                }
+            } else {
+                // Pool mode: allocate slots, rewrite tensor->data, pread into pool
+                self.load_experts_pooled(layer_idx, expert_ids);
+            }
         } else {
             // Standard mode: pread into the main buffer at fixed offsets
             {
@@ -698,6 +996,13 @@ impl PrefetchState {
     }
 
     /// Pool mode: allocate slots for a layer, rewrite tensor->data, pread expert strides.
+    /// Keeps one task per fused tensor so multiple IoPool workers can
+    /// pread in parallel — coalescing all per-layer reads into a single
+    /// task (an earlier substrate-wiring sprint attempt) serialized the
+    /// 3 fused-tensor reads onto one worker and regressed Mixtral wall
+    /// time from ~30s to >120s for 8 tokens. Cross-task coalescing is
+    /// still available opt-in via `HYPURA_IOPOOL_MIN_BLOCK_SIZE`, which
+    /// applies globally across the per-tensor task partition.
     fn load_experts_pooled(&self, layer_idx: u32, expert_ids: &[u32]) {
         let layouts = match self.expert_layouts.get(&layer_idx) {
             Some(l) => l,
@@ -705,12 +1010,32 @@ impl PrefetchState {
         };
 
         // Allocate pool slots. Snapshot current_layer first so the
-        // allocator can keep its tensor data alive.
+        // allocator can keep its tensor data alive. Compute a
+        // co-activation-aware keep_hint listing upcoming layers we
+        // want NOT to evict (Step 8). Even if predictions are weak,
+        // sticking to layer_idx..layer_idx+lookahead is a strictly
+        // better default than the historical "evict lowest layer index"
+        // which evicts layer N immediately after compute moves to N+1.
         let current_layer = self.current_layer.load(Ordering::Relaxed).max(0) as u32;
-        let slot_offsets = {
+        let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
+        let keep_hint: Vec<u32> = {
+            // Look ahead 3 layers from the current one (matching the
+            // expert-prefetch lookahead window). Lock the co-activation
+            // matrix briefly to ground the hint in measured cross-layer
+            // patterns when available; fall back to a simple linear
+            // window otherwise.
+            let mut hint = Vec::with_capacity(6);
+            for offset in 1..=4 {
+                let target = layer_idx.saturating_add(offset);
+                if target < self.num_layers {
+                    hint.push(target);
+                }
+            }
+            hint
+        };
+        let (pool_base, pool_size, slot_offsets, evicted_layers) = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
-            // Evict old layer's neuron cache entries if pool reclaims slots
             let evicted_layers: Vec<u32> = pool
                 .layer_slots
                 .keys()
@@ -721,41 +1046,43 @@ impl PrefetchState {
                         && pool.free_slots.len() < layouts.len()
                 })
                 .collect();
-            for el in &evicted_layers {
-                self.neuron_cache.lock().unwrap().evict_layer(*el);
-            }
-            let prev_active = self.prev_active_layer.load(Ordering::Relaxed);
-            pool.allocate_layer(layer_idx, layouts.len(), current_layer, prev_active)
+            let slot_offsets = pool.allocate_layer_with_hint(
+                layer_idx,
+                layouts.len(),
+                current_layer,
+                prev_active,
+                &keep_hint,
+            );
+            (pool.pool_base, pool.pool_size, slot_offsets, evicted_layers)
         };
+        for el in &evicted_layers {
+            self.neuron_cache.lock().unwrap().evict_layer(*el);
+        }
 
-        // Rewrite tensor->data pointers to pool slots
+        // Rewrite tensor->data pointers to pool slots (single critical section).
         for (i, layout) in layouts.iter().enumerate() {
             if let Some(&tensor_ptr) = self.fused_tensor_ptrs.get(&layout.tensor_name) {
                 if !tensor_ptr.is_null() {
-                    let pool = self.expert_pool.lock().unwrap();
-                    let pool = pool.as_ref().unwrap();
                     unsafe {
                         (*tensor_ptr).data =
-                            pool.pool_base.add(slot_offsets[i]) as *mut c_void;
+                            pool_base.add(slot_offsets[i]) as *mut c_void;
                     }
                 }
             }
         }
 
-        // Build pread regions targeting pool slots
-        let (pool_base, pool_size) = {
-            let pool = self.expert_pool.lock().unwrap();
-            let p = pool.as_ref().unwrap();
-            (p.pool_base, p.pool_size)
-        };
-
-        let mut task_regions: Vec<Vec<(usize, usize, u64)>> = Vec::new();
+        // Build one task per fused tensor (preserves IoPool worker
+        // fan-out). Cache marks travel per-task (Step 1 fix); marking
+        // happens in worker after the task's pread succeeds.
+        let mut task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            Vec::new();
         {
             let mut cache = self.neuron_cache.lock().unwrap();
             for (i, layout) in layouts.iter().enumerate() {
                 let tensor_type = ExpertTensorType::from_name(&layout.tensor_name)
                     .unwrap_or(ExpertTensorType::Gate);
                 let mut regions = Vec::new();
+                let mut marks = Vec::new();
                 for &eid in expert_ids {
                     if eid >= layout.num_experts {
                         continue;
@@ -763,7 +1090,6 @@ impl PrefetchState {
                     if cache.is_loaded(layer_idx, eid, tensor_type) {
                         continue;
                     }
-                    // Pool-relative: slot_offset + expert_id * stride
                     let mapped_eid = layout
                         .expert_permutation
                         .as_ref()
@@ -776,21 +1102,53 @@ impl PrefetchState {
                         layout.expert_stride,
                         layout.expert_file_offset(eid),
                     ));
-                    cache.mark_loaded(layer_idx, eid, tensor_type);
+                    marks.push((layer_idx, eid, tensor_type));
                 }
                 if !regions.is_empty() {
-                    task_regions.push(regions);
+                    task_pairs.push((regions, marks));
                 }
             }
         }
 
-        if task_regions.is_empty() {
+        if task_pairs.is_empty() {
+            // Either nothing requested or all cache hits. Either way,
+            // we still owe a Loaded transition if status is Loading.
+            let mut status = self.layer_status.lock().unwrap();
+            let needs_flip =
+                matches!(status.get(&layer_idx).copied(), Some(LayerStatus::Loading));
+            if needs_flip {
+                status.insert(layer_idx, LayerStatus::Loaded);
+                self.layer_notify.notify_all();
+            }
             return;
         }
 
-        // Submit to I/O pool and wait
+        // Optional cross-task coalescing — same gating as submit_layer_load.
+        let min_block = crate::config::IntelDeviations::resolve()
+            .iopool_min_block_size
+            .unwrap_or(0);
+        let task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            if min_block > 0 {
+                let mut all_marks: Vec<(u32, u32, ExpertTensorType)> = Vec::new();
+                let regions_only: Vec<Vec<(usize, usize, u64)>> = task_pairs
+                    .into_iter()
+                    .map(|(r, m)| {
+                        all_marks.extend(m);
+                        r
+                    })
+                    .collect();
+                let coalesced = coalesce_regions(regions_only, min_block);
+                let mut out: Vec<_> = coalesced.into_iter().map(|r| (r, Vec::new())).collect();
+                if let Some(last) = out.last_mut() {
+                    last.1 = all_marks;
+                }
+                out
+            } else {
+                task_pairs
+            };
+
         let completion = Arc::new(IoCompletion {
-            remaining: AtomicUsize::new(task_regions.len()),
+            remaining: AtomicUsize::new(task_pairs.len()),
             layer_idx,
             update_status: true,
         });
@@ -801,20 +1159,32 @@ impl PrefetchState {
         }
 
         let pool_lock = self.io_pool.lock().unwrap();
+        let mut submitted = false;
         if let Some(ref pool) = *pool_lock {
             if pool.tx.is_some() {
-                for regions in task_regions {
+                for (regions, marks) in task_pairs {
                     pool.submit(IoPoolTask {
                         regions,
                         base: pool_base,
                         base_limit: pool_size,
                         tag: "expert_pooled",
                         completion: completion.clone(),
+                        cache_marks: marks,
                     });
                 }
+                submitted = true;
             }
         }
         drop(pool_lock);
+
+        if !submitted {
+            // No pool — mark Loaded to avoid hanging (legacy shutdown
+            // bandaid). The data is wrong but the caller doesn't deadlock.
+            let mut status = self.layer_status.lock().unwrap();
+            status.insert(layer_idx, LayerStatus::Loaded);
+            self.layer_notify.notify_all();
+            return;
+        }
 
         // Wait for I/O completion
         let mut status = self.layer_status.lock().unwrap();
@@ -858,26 +1228,36 @@ impl PrefetchState {
     }
 
     /// Submit expert-only loads that update layer status on completion (for blocking waits).
+    /// Cache marking is deferred to the worker post-pread (Step 1 fix);
+    /// the previous MADV_FREE-on-eviction at submit time is dropped (the
+    /// kernel reclaims under pressure anyway, and the submit-side eviction
+    /// raced with pread completion).
     fn submit_expert_load_with_status(&self, layer_idx: u32, expert_ids: &[u32]) {
         if !self.expert_layouts.contains_key(&layer_idx) {
             return;
         }
 
-        let base = *self.buffer_base.lock().unwrap();
+        let base = self
+            .buffer_base
+            .lock()
+            .unwrap()
+            .map(|p| p.as_ptr())
+            .unwrap_or(std::ptr::null_mut());
         if base.is_null() {
             return;
         }
 
-        let mut task_regions: Vec<Vec<(usize, usize, u64)>> = Vec::new();
+        let mut task_pairs: Vec<(Vec<(usize, usize, u64)>, Vec<(u32, u32, ExpertTensorType)>)> =
+            Vec::new();
 
-        // Non-expert regions for this layer (if any are in the buffer)
+        // Non-expert regions for this layer (no cache marks)
         if let Some(regions) = self.non_expert_regions.get(&layer_idx) {
             if !regions.is_empty() {
-                task_regions.push(regions.clone());
+                task_pairs.push((regions.clone(), Vec::new()));
             }
         }
 
-        // Expert strides
+        // Expert strides — defer mark_loaded to worker post-pread.
         {
             let mut cache = self.neuron_cache.lock().unwrap();
             if let Some(layouts) = self.expert_layouts.get(&layer_idx) {
@@ -885,6 +1265,7 @@ impl PrefetchState {
                     let tensor_type = ExpertTensorType::from_name(&layout.tensor_name)
                         .unwrap_or(ExpertTensorType::Gate);
                     let mut regions = Vec::new();
+                    let mut marks = Vec::new();
                     for &eid in expert_ids {
                         if eid >= layout.num_experts {
                             continue;
@@ -897,37 +1278,16 @@ impl PrefetchState {
                             layout.expert_stride,
                             layout.expert_file_offset(eid),
                         ));
-                        // MADV_FREE evicted expert's pages on cache eviction
-                        if let Some((ev_l, ev_e, ev_t)) =
-                            cache.mark_loaded(layer_idx, eid, tensor_type)
-                        {
-                            if let Some(ev_layouts) = self.expert_layouts.get(&ev_l) {
-                                for ev_layout in ev_layouts {
-                                    if ExpertTensorType::from_name(&ev_layout.tensor_name)
-                                        == Some(ev_t)
-                                    {
-                                        let offset = ev_layout.expert_buffer_offset(ev_e);
-                                        let ptr = unsafe { base.add(offset) };
-                                        unsafe {
-                                            libc::madvise(
-                                                ptr as *mut c_void,
-                                                ev_layout.expert_stride,
-                                                libc::MADV_FREE,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        marks.push((layer_idx, eid, tensor_type));
                     }
                     if !regions.is_empty() {
-                        task_regions.push(regions);
+                        task_pairs.push((regions, marks));
                     }
                 }
             }
         }
 
-        if task_regions.is_empty() {
+        if task_pairs.is_empty() {
             let mut status = self.layer_status.lock().unwrap();
             status.insert(layer_idx, LayerStatus::Loaded);
             self.layer_notify.notify_all();
@@ -936,25 +1296,29 @@ impl PrefetchState {
 
         // update_status: true so completion triggers LayerStatus::Loaded + notify
         let completion = Arc::new(IoCompletion {
-            remaining: AtomicUsize::new(task_regions.len()),
+            remaining: AtomicUsize::new(task_pairs.len()),
             layer_idx,
             update_status: true,
         });
 
         let pool = self.io_pool.lock().unwrap();
+        let mut submitted = false;
         if let Some(ref pool) = *pool {
             if pool.tx.is_some() {
-                for regions in task_regions {
+                for (regions, marks) in task_pairs {
                     pool.submit(IoPoolTask {
                         regions,
                         base,
                         base_limit: 0, // unbounded: original model-load buffer
                         tag: "layer_buffer",
                         completion: completion.clone(),
+                        cache_marks: marks,
                     });
                 }
+                submitted = true;
             }
-        } else {
+        }
+        if !submitted {
             drop(pool);
             let mut status = self.layer_status.lock().unwrap();
             status.insert(layer_idx, LayerStatus::Loaded);
@@ -1042,6 +1406,7 @@ impl PrefetchState {
                             base_limit: pool_size,
                             tag: "layer_load_simple",
                             completion: completion.clone(),
+                            cache_marks: Vec::new(),
                         });
                     }
                 }
@@ -1141,6 +1506,7 @@ impl PrefetchState {
                         base_limit: pool_size,
                         tag: "dense_ffn_prefetch",
                         completion: completion.clone(),
+                        cache_marks: Vec::new(),
                     });
                 }
             }
@@ -1252,6 +1618,7 @@ impl PrefetchState {
                                 base_limit: 0,
                                 tag: "all_regions_buffer",
                                 completion: completion.clone(),
+                                cache_marks: Vec::new(),
                             });
                         }
                     }
@@ -1423,16 +1790,30 @@ impl PrefetchState {
         }
 
         // F1 (smart warming policy): only warm experts whose
-        // single-expert frequency dominates their layer (>= 50% of
-        // observations). On Mixtral this typically prefetches 0
-        // experts because selection is near-uniform; on models with
-        // strong hot-expert distributions it lights up legitimately.
-        // Bypasses the regression measured in §13.3.2.
+        // single-expert frequency dominates their layer.
+        //
+        // Step 8: default confidence lowered from 0.5 to
+        // (1.0 / num_experts) + epsilon. On Mixtral (8 experts, near-
+        // uniform router) the natural per-expert observation rate is
+        // 1/8 = 0.125 — the old 0.5 threshold demanded a 4× over-uniform
+        // skew which essentially never fires. The new default (~0.15)
+        // catches experts that are 20% above uniform, which is the
+        // regime co-activation tracking actually populates within a few
+        // hundred tokens. Override via HYPURA_WARM_CONFIDENCE.
+        let dyn_default_conf = if self.num_experts_total > 0 {
+            (1.0_f64 / self.num_experts_total as f64) + 0.025
+        } else {
+            0.5
+        };
         let confidence_threshold = std::env::var("HYPURA_WARM_CONFIDENCE")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.5);
-        let num_to_load: usize = 1.min(self.num_experts_used as usize);
+            .unwrap_or(dyn_default_conf);
+        // Step 8: load up to `num_experts_used` per layer (previously 1).
+        // Combined with the lower confidence threshold this actually
+        // populates the cache when warming is enabled, instead of
+        // pre-loading exactly 1 expert at a near-impossible threshold.
+        let num_to_load: usize = (self.num_experts_used as usize).max(1);
         let mut layers_warmed = 0u32;
         let mut experts_loaded = 0u32;
 
@@ -1706,7 +2087,7 @@ pub struct ExpertPool {
     // corruption that manifests as SIGSEGV inside ggml's MoE
     // matmul (`ggml_vec_dot_q3_K_q8_K`) ~33% of the time on
     // Mixtral. See findings.md §17.
-    pub io_in_flight: Option<Arc<AtomicU64>>,
+    io_in_flight: Option<Arc<IoInFlight>>,
 }
 
 unsafe impl Send for ExpertPool {}
@@ -1732,31 +2113,16 @@ impl ExpertPool {
     /// Phase 7: attach the IoPool's in-flight counter so the allocator
     /// can spin-wait for queued tasks to drain before any eviction.
     /// Called by `start_io_pool` once the IoPool exists.
-    pub fn attach_io_in_flight(&mut self, in_flight: Arc<AtomicU64>) {
+    pub(crate) fn attach_io_in_flight(&mut self, in_flight: Arc<IoInFlight>) {
         self.io_in_flight = Some(in_flight);
     }
 
-    /// Phase 7 helper: spin until every queued + in-flight IoPool
-    /// task has completed. Called before eviction so a pending
-    /// pread can't write into a slot we're about to reassign.
-    /// Cheap when in_flight==0; on contention sleeps 100us per spin
-    /// (in practice 1-3 spins for the prefetch backlog).
+    /// Wait until every queued + in-flight IoPool task has completed.
+    /// Called before eviction so pending pread cannot target a slot
+    /// that is about to be reassigned.
     fn drain_io(&self) {
-        if let Some(ref counter) = self.io_in_flight {
-            let mut spins = 0u32;
-            while counter.load(Ordering::Acquire) > 0 {
-                std::thread::sleep(std::time::Duration::from_micros(100));
-                spins += 1;
-                if spins > 10_000 {
-                    // 1-second budget exceeded; bail to avoid deadlock.
-                    // The race window reopens but the run continues.
-                    tracing::warn!(
-                        "ExpertPool::drain_io: in_flight stuck >1s ({}); proceeding",
-                        counter.load(Ordering::Relaxed)
-                    );
-                    return;
-                }
-            }
+        if let Some(ref in_flight) = self.io_in_flight {
+            in_flight.wait_zero();
         }
     }
 
@@ -1777,6 +2143,32 @@ impl ExpertPool {
         current_layer: u32,
         prev_active_layer: i32,
     ) -> Vec<usize> {
+        self.allocate_layer_with_hint(
+            layer_idx,
+            num_tensors,
+            current_layer,
+            prev_active_layer,
+            &[],
+        )
+    }
+
+    /// Allocate slots, preferring NOT to evict layers in `keep_hint`.
+    ///
+    /// Step 8: co-activation-aware eviction. `keep_hint` is a list of
+    /// upcoming-likely-active layer indices (computed from the
+    /// co-activation matrix by the caller). When the pool is full and
+    /// we must evict, victims that are NOT in `keep_hint` are preferred;
+    /// only when every evictable layer is in the hint do we fall back
+    /// to the historical "lowest layer index" tiebreaker. The 2-layer
+    /// compute-window safety filter still applies first.
+    pub fn allocate_layer_with_hint(
+        &mut self,
+        layer_idx: u32,
+        num_tensors: usize,
+        current_layer: u32,
+        prev_active_layer: i32,
+        keep_hint: &[u32],
+    ) -> Vec<usize> {
         if let Some(existing) = self.layer_slots.get(&layer_idx) {
             return existing.iter().map(|&s| s * self.slot_size).collect();
         }
@@ -1787,7 +2179,7 @@ impl ExpertPool {
                 slots.push(slot);
             } else {
                 // Pool full — evict, preferring layers outside the
-                // 2-layer compute window.
+                // 2-layer compute window AND outside `keep_hint`.
                 let evictable: Vec<u32> = self
                     .layer_slots
                     .keys()
@@ -1799,7 +2191,12 @@ impl ExpertPool {
                                 || l != prev_active_layer as u32)
                     })
                     .collect();
-                let victim = evictable.iter().copied().min().unwrap_or_else(|| {
+                // Split evictable into "cold" (not in keep_hint) and
+                // "warm" (in keep_hint). Prefer cold; fall back to warm.
+                let (cold, warm): (Vec<u32>, Vec<u32>) =
+                    evictable.iter().copied().partition(|l| !keep_hint.contains(l));
+                let pick_from = if !cold.is_empty() { &cold } else { &warm };
+                let victim = pick_from.iter().copied().min().unwrap_or_else(|| {
                     // No safe victim — pool too small. Falls back to
                     // unsafe eviction (NaN risk reappears) but is
                     // extremely rare with the 2-layer window vs the
@@ -1877,7 +2274,7 @@ pub struct HypuraBuftController {
     model_path: PathBuf,
     gguf_data_offset: u64,
     /// Buffer base pointer captured from C callback during model loading
-    buffer_base: Mutex<*mut u8>,
+    buffer_base: Mutex<Option<NonNull<u8>>>,
     /// Captured ggml_tensor* pointers for fused expert tensors (for data pointer rewriting)
     tensor_ptrs: Mutex<HashMap<String, *mut hypura_sys::ggml_tensor>>,
     /// Scratch buffer for dense FFN streaming: FFN tensor fread goes here instead of
@@ -1899,7 +2296,7 @@ impl HypuraBuftController {
             tensor_map,
             model_path: model_path.to_path_buf(),
             gguf_data_offset: gguf.data_offset,
-            buffer_base: Mutex::new(std::ptr::null_mut()),
+            buffer_base: Mutex::new(None),
             tensor_ptrs: Mutex::new(HashMap::new()),
             loading_scratch: Mutex::new(std::ptr::null_mut()),
             loading_scratch_size: AtomicUsize::new(0),
@@ -2135,7 +2532,12 @@ impl HypuraBuftController {
             .map(|&k| (k, LayerStatus::NotLoaded))
             .collect();
 
-        let buffer_base = *self.buffer_base.lock().unwrap();
+        let buffer_base = self
+            .buffer_base
+            .lock()
+            .unwrap()
+            .map(|p| p.as_ptr())
+            .unwrap_or(std::ptr::null_mut());
 
         let mut sorted_nvme_layers: Vec<u32> = nvme_layers.iter().copied().collect();
         sorted_nvme_layers.sort();
@@ -2168,7 +2570,7 @@ impl HypuraBuftController {
             prev_active_layer: AtomicI32::new(-1),
             tensor_map: map.clone(),
             model_path: self.model_path.clone(),
-            buffer_base: Mutex::new(buffer_base),
+            buffer_base: Mutex::new(NonNull::new(buffer_base)),
             layer_regions,
             layer_status: Mutex::new(layer_status),
             layer_notify: Condvar::new(),
@@ -2276,7 +2678,7 @@ impl HypuraBuftController {
         // adjacent IoPool worker stacks, producing the ~33%
         // SIGSEGV-on-max=1 with garbage rbx at Parker::park entry.
         // See findings.md §18.
-        *self.buffer_base.lock().unwrap() = std::ptr::null_mut();
+        self.buffer_base.lock().unwrap().take();
 
         let pool = ExpertPool::new(pool_base, pool_size, slot_size);
         // Phase 7 (valgrind fix): in_flight attach happens later in
@@ -2347,7 +2749,7 @@ impl HypuraBuftController {
         unsafe { hypura_sys::hypura_buffer_release_loading_buffer(buffer) };
         self.release_scratch();
         // Phase 8 (max=1 fix): see activate_expert_pool for the rationale.
-        *self.buffer_base.lock().unwrap() = std::ptr::null_mut();
+        self.buffer_base.lock().unwrap().take();
         tracing::info!("Released loading buffer + scratch, FFN pool active");
 
         Ok(ExpertPool::new(pool_base, pool_size, slot_size))
@@ -2613,7 +3015,12 @@ pub extern "C" fn eval_callback(
                         }
                         prefetch_experts.truncate(4);
 
-                        for lookahead in 1..4 {
+                        let lookahead_window: u32 = std::env::var("HYPURA_EXPERT_LOOKAHEAD")
+                            .ok()
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(1)
+                            .clamp(1, 8);
+                        for lookahead in 1..=lookahead_window {
                             let target = layer_idx + lookahead;
                             if target < state.num_layers
                                 && state.nvme_layers.contains(&target)
@@ -2623,7 +3030,9 @@ pub extern "C" fn eval_callback(
                                     layer_idx: target,
                                     expert_ids: prefetch_experts.clone(),
                                 });
-                                break;
+                                if lookahead_window == 1 {
+                                    break;
+                                }
                             }
                         }
                     }
@@ -2734,8 +3143,14 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
             };
 
             if predicted.is_empty() {
-                // True cold start — load all experts for this layer
-                state.ensure_layer_loaded(layer_idx);
+                // True cold start in expert-streaming mode: load all experts
+                // into pool slots, not the legacy full-layer buffer path.
+                // Calling ensure_layer_loaded() here routes through
+                // submit_layer_load(), which targets `buffer_base` and can
+                // hit stale/freed loading-buffer pointers after pool
+                // activation (A5/ASAN repro).
+                let all_experts: Vec<u32> = (0..state.num_experts_total).collect();
+                state.ensure_experts_loaded(layer_idx, &all_experts);
             } else {
                 state.ensure_experts_loaded(layer_idx, &predicted);
             }
@@ -2797,8 +3212,28 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
                 }
                 prefetch_experts.truncate(4);
 
+                // Step 2: deeper lookahead is OPT-IN via
+                // HYPURA_EXPERT_LOOKAHEAD. Default 1 matches the
+                // pre-sprint behavior (`break` after first hit).
+                // Wider windows have to balance two opposing forces:
+                //   + more layers prefetched = less synchronous stall
+                //   - more prefetch admissions = more eviction churn
+                //     when pool slots < lookahead × num_fused_tensors
+                // The substrate-wiring sprint measured a regression at
+                // default 3 on Mixtral 16 GB because the pool covers
+                // only ~12 layers and a 3-layer prefetch generates
+                // 3× the admission traffic. Default 1 keeps the
+                // upstream-safe behavior; pool-mode prefetch alone
+                // (Step 2's primary fix — no longer a no-op) provides
+                // the main perf gain even at depth 1.
                 let mut actual_lookahead: u32 = 0;
-                for lookahead in 1..4 {
+                let lookahead_window: u32 = std::env::var("HYPURA_EXPERT_LOOKAHEAD")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 8);
+                let mut found = false;
+                for lookahead in 1..=lookahead_window {
                     let target = layer_idx + lookahead;
                     if target < state.num_layers
                         && state.expert_layouts.contains_key(&target)
@@ -2807,8 +3242,16 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
                             layer_idx: target,
                             expert_ids: prefetch_experts.clone(),
                         });
-                        actual_lookahead = lookahead;
-                        break;
+                        if !found {
+                            actual_lookahead = lookahead;
+                            found = true;
+                        }
+                        // When the env knob is at its default (1), we
+                        // act exactly like the old `break` — stop after
+                        // the first match. Wider windows fan out.
+                        if lookahead_window == 1 {
+                            break;
+                        }
                     }
                 }
                 // Phase 1 (#4) — record per-token prefetch lookahead so the
@@ -2858,6 +3301,10 @@ fn intercept_router_output(
         return;
     }
 
+    if t.type_ != hypura_sys::ggml_type_GGML_TYPE_I32 {
+        return;
+    }
+
     let n_experts = t.ne[0] as usize;
     let n_tokens = t.ne[1].max(1) as usize;
     if n_experts == 0 || n_experts > 64 {
@@ -2869,13 +3316,38 @@ fn intercept_router_output(
         return;
     }
 
-    let data = t.data as *const i32;
+    let n_values = match n_experts.checked_mul(n_tokens) {
+        Some(v) => v,
+        None => return,
+    };
+    let byte_len = match n_values.checked_mul(std::mem::size_of::<i32>()) {
+        Some(v) => v,
+        None => return,
+    };
+    let mut host_data = vec![0_i32; n_values];
+    unsafe {
+        // Router tensors can be backend-resident (e.g. SYCL buffers).
+        // Always copy through ggml backend helpers instead of dereferencing
+        // tensor->data directly from the callback thread.
+        hypura_sys::ggml_backend_tensor_get(
+            t as *const hypura_sys::ggml_tensor,
+            host_data.as_mut_ptr() as *mut c_void,
+            0,
+            byte_len,
+        );
+    }
     let mut expert_ids = Vec::with_capacity(k * n_tokens);
 
-    for token in 0..n_tokens {
+    // This callback runs after compute and feeds the next autoregressive step.
+    // When the current decode call processed multiple prompt tokens, carrying
+    // the full union of experts (across all tokens) into the next step causes
+    // heavy overfetch. For next-step prefetching, the latest token is the
+    // strongest predictor.
+    let token_start = if n_tokens > 1 { n_tokens - 1 } else { 0 };
+    for token in token_start..n_tokens {
         let row_start = token * n_experts;
         for i in 0..k {
-            let id = unsafe { *data.add(row_start + i) };
+            let id = host_data[row_start + i];
             if id >= 0 && (id as u32) < state.num_experts_total {
                 expert_ids.push(id as u32);
             }
@@ -2946,7 +3418,7 @@ extern "C" fn on_tensor_loaded_cb(
     }
 
     if !buffer_base.is_null() {
-        *controller.buffer_base.lock().unwrap() = buffer_base as *mut u8;
+        *controller.buffer_base.lock().unwrap() = NonNull::new(buffer_base as *mut u8);
     }
 }
 

@@ -175,11 +175,20 @@ pub struct MemoryBudget {
 
 /// Measured Metal compute buffer overhead. The benchmark showed ~273 MB MTL0 +
 /// ~33 MB CPU compute = ~306 MB. Round up to 512 MB for safety.
+///
+/// On Linux + Intel UMA the equivalent (Level Zero / SYCL compute buffers)
+/// is smaller in practice (~256 MB observed in phase8 logs) but using the
+/// macOS-sized constant on both is a conservative safety margin.
 const METAL_COMPUTE_OVERHEAD: u64 = 512 * (1 << 20);
 
-/// OS + page cache reservation. macOS kernel + WindowServer + system daemons
-/// typically consume 3-4 GB on Apple Silicon.
-const OS_RESERVED: u64 = 3 * (1 << 30);
+/// OS + page cache reservation on macOS (Apple Silicon). 3 GB historical.
+/// Used as a fallback when we cannot consult the cost model (no HardwareProfile
+/// in scope). When `compute_with_os_overhead` is called we use the value
+/// returned by the active `TierCostModel` instead. The Linux/IntelUmaV1
+/// calibration is 1 GB, which was previously double-reserved (2 GB in the
+/// placement solver + 3 GB here) — see findings.md §C2 / `cost_model.rs:171`.
+#[allow(dead_code)]
+const OS_RESERVED_MACOS: u64 = 3 * (1 << 30);
 
 impl MemoryBudget {
     /// Compute memory budget from model and hardware parameters.
@@ -198,6 +207,44 @@ impl MemoryBudget {
         context_length: u32,
         kv_quant: Option<KvQuantization>,
     ) -> Self {
+        // Resolve OS overhead from the active cost model so the runtime
+        // budget tracks the placement-solver budget on the same machine
+        // (Step 4). On Linux + IntelUmaV1 this yields 1 GB instead of
+        // the historical 3 GB macOS constant, freeing ~2 GB for pool slots.
+        // On macOS + AppleSiliconV1 we still get 2 GB (the placement
+        // constant) which is below the legacy 3 GB but matches what the
+        // solver already reserves; the difference is now only ~1 GB on
+        // mac, vs the previous 2+3 = 5 GB of stacked reservation.
+        let os_overhead = current_os_overhead_bytes();
+        Self::compute_with_os_overhead(
+            total_ram,
+            gpu_tensor_bytes,
+            use_mmap,
+            num_layers,
+            num_kv_heads,
+            head_dim,
+            context_length,
+            kv_quant,
+            os_overhead,
+        )
+    }
+
+    /// Explicit-overhead variant for tests and call sites that already
+    /// resolved the cost model. The runtime budget uses
+    /// `current_os_overhead_bytes()` via [`Self::compute`] above; tests
+    /// can pin a known value to stay deterministic across hosts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_with_os_overhead(
+        total_ram: u64,
+        gpu_tensor_bytes: u64,
+        use_mmap: bool,
+        num_layers: u32,
+        num_kv_heads: u32,
+        head_dim: u64,
+        context_length: u32,
+        kv_quant: Option<KvQuantization>,
+        os_overhead: u64,
+    ) -> Self {
         let gpu_committed = if use_mmap {
             gpu_tensor_bytes * 60 / 100
         } else {
@@ -215,10 +262,8 @@ impl MemoryBudget {
             None => kv_raw,
         };
 
-        let total_committed = gpu_committed
-            + kv_cache_bytes
-            + METAL_COMPUTE_OVERHEAD
-            + OS_RESERVED;
+        let total_committed =
+            gpu_committed + kv_cache_bytes + METAL_COMPUTE_OVERHEAD + os_overhead;
 
         let available = total_ram.saturating_sub(total_committed);
 
@@ -227,7 +272,7 @@ impl MemoryBudget {
             gpu_committed,
             kv_cache_bytes,
             metal_overhead: METAL_COMPUTE_OVERHEAD,
-            os_overhead: OS_RESERVED,
+            os_overhead,
             pool_bytes: 0,
             resident_bytes: 0,
             total_committed,
@@ -253,11 +298,62 @@ impl MemoryBudget {
 
     /// Compute dynamic pool slot count based on available memory.
     /// Returns a slot count clamped between `min_slots` and `max_slots`.
+    ///
+    /// Step 4: when `HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER` is set the
+    /// upper clamp is widened by that factor. Default 1.0 = upstream.
+    ///
+    /// `slots_from_memory` is now `available × 75% / slot_size` rather
+    /// than `available / slot_size`. The 25% margin reserves headroom
+    /// for KV growth, scratch buffers, kernel page cache during
+    /// streaming, and the loading-buffer transient. Without this margin
+    /// a Mixtral 16 GB run sized the pool to ~11.6 GB of a 12.9 GB
+    /// post-overhead budget and immediately drowned in major page
+    /// faults (117 GB of file I/O for 8 tokens). Multiplier still
+    /// applies after the margin so users with extra memory can dial
+    /// it back up.
     pub fn pool_slots(&self, slot_size: u64, min_slots: usize, max_slots: usize) -> usize {
         if slot_size == 0 {
             return min_slots;
         }
-        let slots_from_memory = (self.available / slot_size) as usize;
-        slots_from_memory.clamp(min_slots, max_slots)
+        let multiplier =
+            crate::config::IntelDeviations::resolve().expert_pool_slots_multiplier;
+        let effective_max = ((max_slots as f32) * multiplier).round() as usize;
+        let effective_max = effective_max.max(min_slots);
+        let safe_available = self.available * 3 / 4;
+        let slots_from_memory = (safe_available / slot_size) as usize;
+        slots_from_memory.clamp(min_slots, effective_max)
+    }
+}
+
+/// Resolve the OS overhead used by `MemoryBudget::compute`. Tries to
+/// pick the value calibrated for the host (Intel UMA = 1 GB, Apple
+/// Silicon = 2 GB). When `cost_model::select_cost_model` cannot run
+/// (no `HardwareProfile` available here) we fall back to a sensible
+/// per-OS default.
+fn current_os_overhead_bytes() -> u64 {
+    // The cost model trait needs a HardwareProfile to dispatch Auto, and
+    // MemoryBudget::compute does not have one. We replicate the Auto
+    // logic by hand on the OS string: Linux → IntelUmaV1's 1 GB,
+    // macOS → AppleSiliconV1's 2 GB. The placement solver still calls
+    // the trait directly (cost_model.rs:198) so both sites agree on
+    // value, just resolved differently.
+    let knob = crate::config::IntelDeviations::resolve().placement_cost_model;
+    match knob {
+        crate::config::PlacementCostModel::IntelUma => 1 << 30,
+        crate::config::PlacementCostModel::UpstreamApple => 2 * (1 << 30),
+        crate::config::PlacementCostModel::Auto => {
+            #[cfg(target_os = "macos")]
+            {
+                2 * (1 << 30)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                1 << 30
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            {
+                OS_RESERVED_MACOS
+            }
+        }
     }
 }

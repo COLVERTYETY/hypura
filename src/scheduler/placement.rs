@@ -11,8 +11,12 @@ use crate::scheduler::types::*;
 
 // P3-C2 / F2: these constants migrated into scheduler::cost_model so
 // the IntelUmaV1 calibration in phase 4 can override them per-platform.
+// Step 7: also route OS_OVERHEAD and NVMe bandwidth through the active
+// cost model so IntelUmaV1's calibrated numbers actually drive placement
+// on Arrow Lake-U instead of being dead code (audit C2).
 use crate::scheduler::cost_model::{
-    GPU_RUNTIME_OVERHEAD, MOE_CACHE_HIT_RATE, OS_OVERHEAD, SYNC_OVERHEAD_PER_LAYER_US,
+    effective_moe_cache_hit_rate, select_cost_model, GPU_RUNTIME_OVERHEAD,
+    SYNC_OVERHEAD_PER_LAYER_US,
 };
 
 pub fn compute_placement(
@@ -152,26 +156,89 @@ fn compute_tier_capacities(
         }
         None => hw.memory.total_bytes,
     };
-    let usable = total_ram.saturating_sub(OS_OVERHEAD);
+
+    // Step 7: route OS overhead through the active cost model.
+    // On Linux + IntelUmaV1 this is 1 GiB; on macOS + AppleSiliconV1
+    // it stays at 2 GiB. Previously both paths used the module-level
+    // 2 GiB constant, double-reserving against the runtime
+    // `OS_RESERVED = 3 GiB` (also fixed in Step 4).
+    let cost_model = select_cost_model(
+        crate::config::IntelDeviations::resolve().placement_cost_model,
+        hw,
+    );
+    let usable = total_ram.saturating_sub(cost_model.os_overhead_bytes());
 
     let gpu_max = hw.gpu.as_ref().map_or(0, |g| g.vram_bytes);
+    // Linux iGPUs can report tiny "dedicated VRAM" values even though the
+    // backend is effectively UMA. Treat those as cpu-only/unified for
+    // placement purposes when the reported budget is smaller than the
+    // framework's own runtime-overhead reserve.
+    let cpu_only_unified_budget =
+        gpu_max == 0 || (hw.memory.is_unified && gpu_max <= GPU_RUNTIME_OVERHEAD);
 
     // Reserve space for KV cache and GPU runtime (compute buffers, Metal overhead).
     // On unified memory (Apple Silicon), KV cache + compute live in the same
     // working set as model weights — must subtract from gpu_bytes too.
     let kv_headroom = estimate_kv_bytes(metadata, context_length);
-    let gpu_bytes = gpu_max
-        .min(usable)
-        .saturating_sub(kv_headroom)
-        .saturating_sub(GPU_RUNTIME_OVERHEAD);
-    let ram_bytes = usable.saturating_sub(gpu_bytes).saturating_sub(kv_headroom);
     let unified_limit = usable.saturating_sub(kv_headroom);
+    let (gpu_bytes, ram_bytes) = if cpu_only_unified_budget {
+        // C6 fix: on CPU-only hosts, there is no dedicated VRAM budget.
+        // Treat unified memory as a single pool and expose it through
+        // `gpu_bytes` so streaming-mode guards can evaluate realistically
+        // instead of hard-failing at gpu_bytes==0.
+        //
+        // Keep the full unified limit here. The downstream streaming guards
+        // already add `GPU_RUNTIME_OVERHEAD` on the right-hand side, so
+        // subtracting it again here would double-discount CPU-only budgets
+        // and keep Expert/Dense streaming unreachable.
+        let pseudo_gpu_budget = unified_limit;
+        tracing::debug!(
+            "cpu-only placement budget: pseudo_gpu={:.2} GB unified_limit={:.2} GB",
+            pseudo_gpu_budget as f64 / (1u64 << 30) as f64,
+            unified_limit as f64 / (1u64 << 30) as f64,
+        );
+        (pseudo_gpu_budget, 0)
+    } else {
+        let gpu_bytes = gpu_max
+            .min(usable)
+            .saturating_sub(kv_headroom)
+            .saturating_sub(GPU_RUNTIME_OVERHEAD);
+        let ram_bytes = usable.saturating_sub(gpu_bytes).saturating_sub(kv_headroom);
+        if gpu_bytes == 0 && unified_limit > 0 {
+            // C6 fix: even with a detected GPU, heavy budget caps can drive
+            // gpu_bytes to zero after overhead subtraction, which makes
+            // streaming guards unreachable on CPU-focused runs. Fall back to
+            // unified budgeting in that case.
+            tracing::debug!(
+                "gpu budget collapsed to zero under cap; using unified fallback: {:.2} GB",
+                unified_limit as f64 / (1u64 << 30) as f64
+            );
+            (unified_limit, 0)
+        } else {
+            (gpu_bytes, ram_bytes)
+        }
+    };
 
-    let nvme_peak_bw = hw
-        .storage
-        .first()
-        .map(|s| s.sequential_read.peak_sequential)
-        .unwrap_or(3_000_000_000); // 3 GB/s fallback
+    // Step 7: prefer the cost model's calibrated NVMe bandwidth over
+    // raw peak_sequential. peak_sequential measures best-case streaming
+    // throughput which is wildly optimistic for the actual scattered
+    // per-tensor read pattern (IntelUmaV1 calibration: 1.41 GB/s
+    // scattered vs 5.2 GB/s peak — see cost_model.rs:160). Falls back
+    // to peak_sequential when no storage profile is present.
+    let nvme_peak_bw = {
+        // 1 GiB reference read, convert ns back to bytes/s.
+        let ns_per_gib =
+            cost_model.read_cost_ns(1u64 << 30, crate::scheduler::types::StorageTier::Nvme);
+        if ns_per_gib > 0 {
+            // bytes/s = bytes / seconds = (1 GiB) / (ns/1e9)
+            ((1u64 << 30) as f64 / (ns_per_gib as f64 / 1e9)) as u64
+        } else {
+            hw.storage
+                .first()
+                .map(|s| s.sequential_read.peak_sequential)
+                .unwrap_or(3_000_000_000)
+        }
+    };
 
     TierCapacities {
         gpu_bytes,
@@ -204,11 +271,21 @@ struct ScoredTensor {
 }
 
 /// Effective I/O frequency for NVMe placement, applying MoE cache-hit discount.
+///
+/// Step 9 wiring: Resolve the cache-hit rate via
+/// `effective_moe_cache_hit_rate` so it reflects measured runtime
+/// statistics (when available) instead of the static `MOE_CACHE_HIT_RATE`
+/// constant. The model_path_hint is None at the static call site here —
+/// runtime feedback flows through this same function via the LP path
+/// which has access to the model name; we keep the static path for
+/// callers that don't have it. The aggregate effect is bounded by
+/// the `[0,1]` clamp inside `effective_moe_cache_hit_rate`.
 fn effective_io_freq(role: &TensorRole, base_freq: f64, is_moe: bool) -> f64 {
+    let hit_rate = effective_moe_cache_hit_rate(None);
     if is_moe {
         match role {
             TensorRole::MoeExpert { .. } | TensorRole::MoeFusedExperts => {
-                base_freq * (1.0 - MOE_CACHE_HIT_RATE)
+                base_freq * (1.0 - hit_rate)
             }
             _ => base_freq,
         }
@@ -1200,5 +1277,148 @@ mod tests {
 
         // Norm should have higher score (small + 10x bonus)
         assert!(scored[1].score > scored[0].score);
+    }
+
+    #[test]
+    fn test_cpu_only_capacity_exposes_streaming_budget() {
+        let mut hw = make_hw();
+        hw.gpu = None;
+
+        let metadata = make_metadata(16);
+        let caps = compute_tier_capacities(&hw, &metadata, 2048);
+
+        assert!(
+            caps.gpu_bytes > 0,
+            "cpu-only branch should expose a pseudo GPU budget for streaming checks"
+        );
+        assert_eq!(caps.ram_bytes, 0);
+        assert!(caps.gpu_bytes <= caps.unified_limit);
+    }
+
+    #[test]
+    fn test_expert_streaming_reachable_with_cpu_only_style_budget() {
+        let metadata = ModelMetadata {
+            is_moe: true,
+            num_experts: Some(64),
+            num_experts_used: Some(8),
+            ..make_metadata(2)
+        };
+        let caps = TierCapacities {
+            gpu_bytes: 3 << 30,
+            ram_bytes: 0,
+            unified_limit: (9 * (1 << 28)), // 2.25 GiB
+            nvme_peak_bw: 5_000_000_000,
+        };
+        let tensors = vec![
+            ScoredTensor {
+                name: "blk.0.attn_q.weight".into(),
+                size_bytes: 1 << 30,
+                score: 10.0,
+                access_freq: 1.0,
+                layer_index: Some(0),
+                role: TensorRole::AttentionQuery,
+            },
+            ScoredTensor {
+                name: "blk.1.attn_k.weight".into(),
+                size_bytes: 1 << 30,
+                score: 9.0,
+                access_freq: 1.0,
+                layer_index: Some(1),
+                role: TensorRole::AttentionKey,
+            },
+            ScoredTensor {
+                name: "blk.0.ffn_gate_exps.weight".into(),
+                size_bytes: 512 << 20,
+                score: 8.0,
+                access_freq: 1.0,
+                layer_index: Some(0),
+                role: TensorRole::MoeFusedExperts,
+            },
+            ScoredTensor {
+                name: "blk.1.ffn_gate_exps.weight".into(),
+                size_bytes: 512 << 20,
+                score: 8.0,
+                access_freq: 1.0,
+                layer_index: Some(1),
+                role: TensorRole::MoeFusedExperts,
+            },
+        ];
+
+        let assignments =
+            try_expert_streaming_assign(&tensors, &caps, &metadata).expect("must pick expert streaming");
+
+        assert_eq!(
+            assignments.get("blk.0.ffn_gate_exps.weight"),
+            Some(&StorageTier::Nvme)
+        );
+        assert_eq!(
+            assignments.get("blk.1.ffn_gate_exps.weight"),
+            Some(&StorageTier::Nvme)
+        );
+        assert_ne!(
+            assignments.get("blk.0.attn_q.weight"),
+            Some(&StorageTier::Nvme)
+        );
+    }
+
+    #[test]
+    fn test_dense_streaming_reachable_with_cpu_only_style_budget() {
+        let metadata = make_metadata(2);
+        let caps = TierCapacities {
+            gpu_bytes: 3 << 30,
+            ram_bytes: 0,
+            unified_limit: (9 * (1 << 28)), // 2.25 GiB
+            nvme_peak_bw: 5_000_000_000,
+        };
+        let tensors = vec![
+            ScoredTensor {
+                name: "blk.0.attn_q.weight".into(),
+                size_bytes: 1 << 30,
+                score: 10.0,
+                access_freq: 1.0,
+                layer_index: Some(0),
+                role: TensorRole::AttentionQuery,
+            },
+            ScoredTensor {
+                name: "blk.1.attn_k.weight".into(),
+                size_bytes: 1 << 30,
+                score: 9.0,
+                access_freq: 1.0,
+                layer_index: Some(1),
+                role: TensorRole::AttentionKey,
+            },
+            ScoredTensor {
+                name: "blk.0.ffn_gate.weight".into(),
+                size_bytes: 128 << 20,
+                score: 8.0,
+                access_freq: 1.0,
+                layer_index: Some(0),
+                role: TensorRole::FfnGate,
+            },
+            ScoredTensor {
+                name: "blk.0.ffn_up.weight".into(),
+                size_bytes: 128 << 20,
+                score: 8.0,
+                access_freq: 1.0,
+                layer_index: Some(0),
+                role: TensorRole::FfnUp,
+            },
+            ScoredTensor {
+                name: "blk.0.ffn_down.weight".into(),
+                size_bytes: 128 << 20,
+                score: 8.0,
+                access_freq: 1.0,
+                layer_index: Some(0),
+                role: TensorRole::FfnDown,
+            },
+        ];
+
+        let assignments =
+            try_dense_ffn_streaming_assign(&tensors, &caps, &metadata).expect("must pick dense ffn streaming");
+
+        assert_eq!(assignments.get("blk.0.ffn_gate.weight"), Some(&StorageTier::Nvme));
+        assert_eq!(assignments.get("blk.0.ffn_up.weight"), Some(&StorageTier::Nvme));
+        assert_eq!(assignments.get("blk.0.ffn_down.weight"), Some(&StorageTier::Nvme));
+        assert_ne!(assignments.get("blk.0.attn_q.weight"), Some(&StorageTier::Nvme));
     }
 }

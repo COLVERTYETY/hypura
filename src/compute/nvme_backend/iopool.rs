@@ -12,8 +12,10 @@ use std::ffi::c_void;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
+
+use crate::io::expert_layout::ExpertTensorType;
 
 use super::{LayerStatus, PrefetchState, TraceEvent};
 
@@ -36,6 +38,18 @@ pub(crate) struct IoPoolTask {
     pub(crate) tag: &'static str,
     /// Shared completion tracking
     pub(crate) completion: Arc<IoCompletion>,
+    /// Step 1 fix: cache entries to mark loaded AFTER the pread for
+    /// this task succeeds. Empty for tasks that don't update the
+    /// neuron cache (e.g. non-expert-region loads, dense-FFN loads).
+    ///
+    /// Why this exists: the previous code marked cache entries at
+    /// submission time, before the pread had run. A second caller
+    /// (e.g. ensure_experts_loaded after a speculative submit_expert_load)
+    /// could observe `cache.is_loaded == true` while the slot still
+    /// contained stale / uninitialised data and proceed to run compute
+    /// on garbage. With deferred marking the cache flag always reflects
+    /// "data is in memory" not "data has been requested."
+    pub(crate) cache_marks: Vec<(u32, u32, ExpertTensorType)>,
 }
 
 // SAFETY: base pointer is a stable posix_memalign allocation shared via IoPool protocol.
@@ -50,6 +64,54 @@ pub(crate) struct IoCompletion {
     pub(crate) layer_idx: u32,
     /// Whether to update LayerStatus::Loaded on completion.
     pub(crate) update_status: bool,
+}
+
+/// Shared in-flight counter with deterministic wait-for-zero signaling.
+pub(crate) struct IoInFlight {
+    count: AtomicU64,
+    gate: Mutex<()>,
+    zero_cv: Condvar,
+}
+
+impl IoInFlight {
+    fn new() -> Self {
+        Self {
+            count: AtomicU64::new(0),
+            gate: Mutex::new(()),
+            zero_cv: Condvar::new(),
+        }
+    }
+
+    fn increment(&self) {
+        self.count.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn decrement(&self) {
+        let prev = self.count.fetch_sub(1, Ordering::AcqRel);
+        if prev == 1 {
+            self.zero_cv.notify_all();
+        }
+    }
+
+    fn load(&self) -> u64 {
+        self.count.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn wait_zero(&self) {
+        if self.count.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let mut guard = match self.gate.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        while self.count.load(Ordering::Acquire) != 0 {
+            guard = match self.zero_cv.wait(guard) {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+        }
+    }
 }
 
 /// Multi-threaded I/O pool for NVMe reads. Manages worker threads,
@@ -75,7 +137,11 @@ pub struct IoPool {
     /// observation in `StreamingCounters::record_pread`. Lossy snapshot
     /// (not a true queue length — that's an mpsc receiver internal) but
     /// good enough to separate "wrong block size" from "wrong parallelism".
-    pub in_flight: Arc<AtomicU64>,
+    pub(crate) in_flight: Arc<IoInFlight>,
+    /// Number of worker threads. Used to convert the per-worker
+    /// `load_time_ns` accumulator into an aggregate throughput
+    /// (otherwise `bytes / load_time_ns` reports per-worker, not pool).
+    num_workers: usize,
 }
 
 impl IoPool {
@@ -90,7 +156,7 @@ impl IoPool {
         let bytes_loaded = Arc::new(AtomicU64::new(0));
         let load_time_ns = Arc::new(AtomicU64::new(0));
         let counters = crate::telemetry::metrics::StreamingCounters::new();
-        let in_flight = Arc::new(AtomicU64::new(0));
+        let in_flight = Arc::new(IoInFlight::new());
 
         let mut worker_fds = Vec::with_capacity(num_workers);
         let mut handles = Vec::with_capacity(num_workers);
@@ -140,6 +206,7 @@ impl IoPool {
             load_time_ns,
             counters,
             in_flight,
+            num_workers,
         })
     }
 
@@ -153,22 +220,26 @@ impl IoPool {
     /// Returns false if the channel is closed (pool stopping).
     pub(crate) fn submit(&self, task: IoPoolTask) -> bool {
         let Some(ref tx) = self.tx else { return false };
-        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        self.in_flight.increment();
         match tx.send(task) {
             Ok(()) => true,
             Err(_) => {
-                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                self.in_flight.decrement();
                 false
             }
         }
     }
 
-    /// Measured throughput in bytes per second.
+    /// Measured aggregate throughput in bytes per second across all
+    /// workers. The accumulator stores per-worker wall time, so we
+    /// divide by `num_workers` to get the aggregate rate (otherwise
+    /// 4 saturated workers report 1/4 of the actual rate, which then
+    /// makes `adaptive_lookahead` under-shoot the prefetch depth).
     pub fn throughput_bps(&self) -> f64 {
         let bytes = self.bytes_loaded.load(Ordering::Relaxed) as f64;
         let ns = self.load_time_ns.load(Ordering::Relaxed) as f64;
-        if ns > 0.0 {
-            bytes / (ns / 1e9)
+        if ns > 0.0 && self.num_workers > 0 {
+            bytes * self.num_workers as f64 / (ns / 1e9)
         } else {
             0.0
         }
@@ -181,8 +252,17 @@ impl Drop for IoPool {
         self.tx.take();
 
         // Wait for workers to finish
-        for handle in self.handles.drain(..) {
-            let _ = handle.join();
+        for (idx, handle) in self.handles.drain(..).enumerate() {
+            if let Err(payload) = handle.join() {
+                let reason = if let Some(s) = payload.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = payload.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "non-string panic payload".to_string()
+                };
+                tracing::error!("IoPool worker {idx} panicked during join: {reason}");
+            }
         }
 
         // Close per-worker fds
@@ -202,7 +282,7 @@ fn io_worker(
     bytes_loaded: Arc<AtomicU64>,
     load_time_ns: Arc<AtomicU64>,
     counters: Arc<crate::telemetry::metrics::StreamingCounters>,
-    in_flight: Arc<AtomicU64>,
+    in_flight: Arc<IoInFlight>,
 ) {
     loop {
         let task = {
@@ -225,10 +305,11 @@ fn io_worker(
             }
         };
 
-        let queue_depth = in_flight.load(Ordering::Relaxed) as u32;
+        let queue_depth = in_flight.load() as u32;
 
         let start = Instant::now();
         let mut total = 0u64;
+        let mut all_regions_ok = true;
 
         for &(offset, size, file_offset) in &task.regions {
             // Phase 8 (max=1 fix): refuse to pread past `task.base_limit`.
@@ -253,11 +334,15 @@ fn io_worker(
                         task.base_limit,
                         file_offset,
                     );
+                    all_regions_ok = false;
                     continue;
                 }
             }
-            pread_region(fd, task.base, offset, size, file_offset);
-            total += size as u64;
+            if pread_region(fd, task.base, offset, size, file_offset) {
+                total += size as u64;
+            } else {
+                all_regions_ok = false;
+            }
         }
 
         let elapsed_ns = start.elapsed().as_nanos() as u64;
@@ -265,7 +350,34 @@ fn io_worker(
         bytes_loaded.fetch_add(total, Ordering::Relaxed);
         load_time_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
         counters.record_pread(total, latency_us, queue_depth);
-        in_flight.fetch_sub(1, Ordering::AcqRel);
+
+        // Step 1 fix: mark cache entries only AFTER the pread succeeded.
+        // Skip the mark on partial/refused reads so future callers
+        // re-submit instead of computing on stale data.
+        if all_regions_ok && !task.cache_marks.is_empty() {
+            match state.neuron_cache.lock() {
+                Ok(mut cache) => {
+                    for &(layer, expert, tt) in &task.cache_marks {
+                        let _ = cache.mark_loaded(layer, expert, tt);
+                        // Note: we intentionally drop the
+                        // mark_loaded eviction return (which previously
+                        // drove a MADV_FREE in submit_expert_load_with_status).
+                        // The kernel reclaims under pressure regardless; the
+                        // submit-side eviction race was the real source of
+                        // the lost-cache-bit landmine.
+                    }
+                }
+                Err(_) => {
+                    tracing::error!(
+                        "IoPool: neuron_cache mutex poisoned at cache-mark for tag={} layer={}",
+                        task.tag,
+                        task.completion.layer_idx,
+                    );
+                }
+            }
+        }
+
+        in_flight.decrement();
 
         // Decrement completion counter
         let prev = task.completion.remaining.fetch_sub(1, Ordering::AcqRel);
@@ -301,7 +413,12 @@ fn io_worker(
 }
 
 /// Perform pread I/O for a single region. Standalone function used by IoPool workers.
-fn pread_region(fd: i32, base: *mut u8, offset: usize, size: usize, file_offset: u64) {
+///
+/// Returns `true` if the full `size` bytes were read; `false` on any error
+/// or short read. Callers that route cache_marks into the worker rely on
+/// this return value: a `false` skips the post-IO cache mark so the next
+/// `ensure_*` call resubmits rather than computing on stale data.
+fn pread_region(fd: i32, base: *mut u8, offset: usize, size: usize, file_offset: u64) -> bool {
     let dst = unsafe { base.add(offset) };
     let mut read = 0usize;
     while read < size {
@@ -313,9 +430,33 @@ fn pread_region(fd: i32, base: *mut u8, offset: usize, size: usize, file_offset:
                 (file_offset + read as u64) as libc::off_t,
             )
         };
-        if n <= 0 {
-            break;
+        if n > 0 {
+            read += n as usize;
+            continue;
         }
-        read += n as usize;
+        if n == 0 {
+            // EOF mid-region: file shorter than expected. Hard error.
+            tracing::error!(
+                "IoPool pread hit unexpected EOF: read={read} of size={size} \
+                 file_offset={file_offset}"
+            );
+            return false;
+        }
+        // n < 0 — inspect errno.
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EINTR) | Some(libc::EAGAIN) => {
+                // Transient: retry the remainder.
+                continue;
+            }
+            _ => {
+                tracing::error!(
+                    "IoPool pread failed: {err} (read={read} of size={size} \
+                     file_offset={file_offset})"
+                );
+                return false;
+            }
+        }
     }
+    true
 }

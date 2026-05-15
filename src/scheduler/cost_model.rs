@@ -53,7 +53,41 @@ pub const SYNC_OVERHEAD_PER_LAYER_US: f64 = 50.0;
 /// finding that Mixtral pool covers 29% means this constant is
 /// probably wrong for hypura's actual cache and should be re-fit
 /// from `phase8_logs/*.json` once the D2 verdict lands.
+///
+/// Step 9: this is a fallback. The runtime-feedback path in
+/// [`crate::telemetry::runtime_stats`] persists the measured hit rate
+/// per model under `~/.hypura/runtime_stats/` and feeds it back as the
+/// next session's cache-hit assumption; see `effective_moe_cache_hit_rate`.
 pub const MOE_CACHE_HIT_RATE: f64 = 0.965;
+
+/// Resolve the MoE cache hit rate the placement solver should use.
+///
+/// Priority order:
+/// 1. `HYPURA_MOE_CACHE_HIT_RATE` env var (debugging / one-off A/B).
+/// 2. The per-model runtime stats file written by previous runs
+///    (`~/.hypura/runtime_stats/<model>.json`).
+/// 3. The static [`MOE_CACHE_HIT_RATE`] constant (compile-time default).
+pub fn effective_moe_cache_hit_rate(model_path_hint: Option<&std::path::Path>) -> f64 {
+    if let Ok(v) = std::env::var("HYPURA_MOE_CACHE_HIT_RATE") {
+        if let Ok(r) = v.parse::<f64>() {
+            if (0.0..=1.0).contains(&r) {
+                return r;
+            }
+        }
+    }
+    if let Some(path) = model_path_hint {
+        if let Some(rate) = crate::telemetry::runtime_stats::load_hit_rate(path) {
+            if (0.0..=1.0).contains(&rate) {
+                tracing::debug!(
+                    "using persisted MoE cache hit rate {rate:.3} from runtime_stats for {}",
+                    path.display()
+                );
+                return rate;
+            }
+        }
+    }
+    MOE_CACHE_HIT_RATE
+}
 
 /// Per-tier cost terms consumed by the placement solver. Units are
 /// nanoseconds for both read and residency-per-token so the LP

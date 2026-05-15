@@ -147,12 +147,20 @@ pub fn estimate_performance(
     let batch_size = 8.0;
     let batched_tps = interactive_tps * batch_size * 0.7; // ~70% efficiency for batching
 
-    // Max context before KV spill to NVMe
+    // Max context before KV spill to NVMe.
+    // Step 4: route through the cost model's OS overhead so the
+    // estimator agrees with the placement solver on the same machine
+    // (was a separate 2 GiB constant; on IntelUmaV1 it should be 1 GiB).
     let kv_per_token = estimate_kv_per_token(metadata);
+    let os_overhead = crate::scheduler::cost_model::select_cost_model(
+        crate::config::IntelDeviations::resolve().placement_cost_model,
+        hardware,
+    )
+    .os_overhead_bytes();
     let available_for_kv = hardware.memory.total_bytes.saturating_sub(
-        model.total_tensor_bytes().min(
-            hardware.memory.total_bytes.saturating_sub(OS_OVERHEAD_BYTES),
-        ),
+        model
+            .total_tensor_bytes()
+            .min(hardware.memory.total_bytes.saturating_sub(os_overhead)),
     );
     let max_context = if kv_per_token > 0 {
         (available_for_kv / kv_per_token) as u32
@@ -174,8 +182,6 @@ pub fn estimate_performance(
         confidence: EstimateConfidence::Predicted,
     })
 }
-
-const OS_OVERHEAD_BYTES: u64 = 2 * (1 << 30);
 
 fn estimate_kv_per_token(metadata: &ModelMetadata) -> u64 {
     if metadata.num_heads == 0 || metadata.embedding_dim == 0 {

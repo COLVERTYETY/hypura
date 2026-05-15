@@ -125,17 +125,33 @@ pub fn load_model(
     // posix_fadvise(WILLNEED) on the whole file before libllama
     // mmaps it; the kernel populates the page cache asynchronously,
     // so by the time the first eval reads happen most pages are
-    // already resident. For streaming modes (ExpertStreaming,
-    // FullStreaming) this is harmless duplicate work — the IoPool
-    // will re-read regions explicitly anyway.
+    // already resident.
     //
-    // Skip via HYPURA_PRETOUCH=off for measurement of the
-    // unmitigated cold-start cost.
-    let pretouch = std::env::var("HYPURA_PRETOUCH")
-        .map(|v| v != "off" && v != "0" && v != "false")
-        .unwrap_or(true);
+    // Step 5: pretouch is HARMFUL on Linux + streaming modes when the
+    // model exceeds RAM. The kernel issues readahead for ~30 GB of file
+    // that cannot fit in a 16 GB budget; the readahead pages then
+    // contend with the IoPool's explicit pread on the same NVMe queue,
+    // and the kernel evicts the readahead before the IoPool reaches it.
+    // Default-on stays for resident / mmap modes; streaming modes default
+    // off unless the env explicitly sets it.
+    let is_streaming_mode = matches!(
+        plan.inference_mode,
+        InferenceMode::ExpertStreaming
+            | InferenceMode::DenseFfnStreaming
+            | InferenceMode::FullStreaming
+    );
+    let pretouch_env = std::env::var("HYPURA_PRETOUCH").ok();
+    let pretouch = match pretouch_env.as_deref() {
+        Some(v) => v != "off" && v != "0" && v != "false",
+        None => !is_streaming_mode, // default off for streaming, on otherwise
+    };
     if pretouch {
         pretouch_file(model_path);
+    } else if is_streaming_mode {
+        tracing::info!(
+            "pretouch skipped for streaming mode {:?} (set HYPURA_PRETOUCH=on to override)",
+            plan.inference_mode
+        );
     }
 
     // Derive model name from GGUF metadata or filename
@@ -761,7 +777,13 @@ pub fn generate_with_nvme_scheduling(
 
     // Unified memory budget for pool sizing and residency decisions.
     // Streaming modes use use_mmap=false → GPU tensors 100% committed.
-    let metadata_for_budget = ModelMetadata::from_gguf(gguf).ok();
+    let metadata_for_budget = match ModelMetadata::from_gguf(gguf) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            tracing::warn!("metadata parse failed for memory-budget sizing; falling back: {e}");
+            None
+        }
+    };
     let head_dim = metadata_for_budget
         .as_ref()
         .map(|m| {
@@ -802,7 +824,19 @@ pub fn generate_with_nvme_scheduling(
         // Expert-streaming: non-expert tensors on GPU/Metal, experts on NVMe buffer.
         let num_experts = gguf.get_u32("expert_count").unwrap_or(8);
         // Dynamic pool slots: each slot = largest fused expert tensor (~385 MB for Mixtral).
-        // Min 6 (2 layers × 3 tensors), max 18 (6 layers).
+        // Min 6 (2 layers × 3 tensors), upstream cap 18 (6 layers × 3 tensors).
+        //
+        // Widening the cap by default backfired on Mixtral 16 GB: with 36
+        // slots and a 323 MB slot size the pool eats 11.6 GB of the 12.9 GB
+        // post-overhead budget, leaving < 1.5 GB for kernel page cache during
+        // streaming I/O. Major page faults skyrocket and tok/s collapses.
+        //
+        // The upstream cap of 18 keeps ~7 GB of headroom on a 16 GB budget.
+        // Users with more memory can opt-in to wider pools via
+        // `HYPURA_EXPERT_POOL_SLOTS_MULTIPLIER` (which `pool_slots` honors).
+        // Setting multiplier=2.0 raises the effective cap to 36; available
+        // memory is still the binding constraint via the `available /
+        // slot_size` clamp.
         let expert_slot_size = gguf
             .tensors
             .iter()
@@ -831,6 +865,16 @@ pub fn generate_with_nvme_scheduling(
             &mut *(Arc::as_ptr(&prefetch_state) as *mut PrefetchState)
         };
         state_mut.fused_tensor_ptrs = tensor_ptrs;
+        // Audit Phase 2: PrefetchState captured its own copy of buffer_base
+        // before pool activation. Once activate_expert_pool releases the
+        // loading buffer, that pointer is stale and must be nulled too.
+        // Otherwise generic submit_* paths can still issue pread() into
+        // freed memory (caught by ASAN as heap-buffer-overflow).
+        *prefetch_state
+            .buffer_base
+            .lock()
+            .expect("buffer_base mutex poisoned during expert pool activation") =
+            None;
 
         prefetch_state
             .expert_streaming
@@ -875,6 +919,11 @@ pub fn generate_with_nvme_scheduling(
         };
         state_mut.fused_tensor_ptrs = tensor_ptrs;
         state_mut.dense_ffn_lookahead = lookahead;
+        *prefetch_state
+            .buffer_base
+            .lock()
+            .expect("buffer_base mutex poisoned during dense-ffn pool activation") =
+            None;
 
         prefetch_state
             .dense_ffn_streaming
@@ -898,7 +947,16 @@ pub fn generate_with_nvme_scheduling(
     // (set to 0/false to force N=1 if a regression appears).
     let num_io_workers = crate::config::IntelDeviations::resolve()
         .iopool_workers
-        .unwrap_or_else(|| (num_performance_cores() as usize / 2).clamp(2, 4));
+        .unwrap_or_else(|| {
+            // Expert-streaming is especially sensitive to per-layer I/O stalls.
+            // Use a wider default fan-out here; other modes keep the prior
+            // conservative half-core heuristic.
+            if expert_streaming {
+                (num_performance_cores() as usize).clamp(2, 4)
+            } else {
+                (num_performance_cores() as usize / 2).clamp(2, 4)
+            }
+        });
     let force_single = std::env::var("HYPURA_FORCE_SINGLE_WORKER")
         .map(|v| v == "1" || v == "true")
         .unwrap_or(false);
@@ -1172,6 +1230,34 @@ pub fn generate_with_nvme_scheduling(
         if elapsed > 0.0 { n_generated as f64 / elapsed } else { 0.0 }
     };
 
+    // Step 9 telemetry feedback: persist the run's measured neuron-cache
+    // hit rate to ~/.hypura/runtime_stats/<model>.json so the NEXT
+    // session's placement solver uses the real number instead of the
+    // 0.965 PowerInfer-2 constant. Only persist when we actually ran
+    // an MoE expert-streaming workload (streaming snapshot present and
+    // hit rate plausibly measured — i.e. some cache traffic occurred).
+    if let Some(ref snap) = streaming_snapshot {
+        // pool_hit_rate is the NeuronCache hit rate (overlayed in
+        // PrefetchState::streaming_summary). Persist only when at least
+        // some cache traffic happened — otherwise the 0.0 rate would
+        // poison the next session's placement decision.
+        let has_cache_traffic =
+            snap.pool_admissions > 0 || snap.pool_evictions > 0;
+        if has_cache_traffic {
+            let stats = crate::telemetry::runtime_stats::RuntimeStats {
+                moe_cache_hit_rate: snap.pool_hit_rate,
+                pool_admissions: snap.pool_admissions,
+                pool_evictions: snap.pool_evictions,
+                tok_per_sec: snapshot_avg_tps,
+                timestamp_secs: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            };
+            crate::telemetry::runtime_stats::save(model_path, &stats);
+        }
+    }
+
     // Emergency snapshot to phase8_logs/_emergency_streaming.json so the
     // counters survive teardown crashes (e.g. the §5.2-style segfault
     // we hit on Mixtral ExpertStreaming in P2-D2). Write happens before
@@ -1185,22 +1271,44 @@ pub fn generate_with_nvme_scheduling(
             "streaming": s,
         });
         if let Ok(json) = serde_json::to_string_pretty(&payload) {
-            let _ = std::fs::create_dir_all("phase8_logs");
-            let _ = std::fs::write("phase8_logs/_emergency_streaming.json", &json);
+            if let Err(e) = std::fs::create_dir_all("phase8_logs") {
+                tracing::warn!("failed to create phase8_logs for emergency snapshot: {e}");
+            }
+            if let Err(e) = std::fs::write("phase8_logs/_emergency_streaming.json", &json) {
+                tracing::warn!("failed to write emergency snapshot: {e}");
+            }
             // If a label is set, also drop a per-run copy so the matrix
             // doesn't lose data when teardown crashes.
             if let Ok(label) = std::env::var("HYPURA_PHASE8_LABEL") {
                 let path = format!("phase8_logs/{label}.emergency.json");
                 if let Some(parent) = std::path::Path::new(&path).parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    if let Err(e) = std::fs::create_dir_all(parent) {
+                        tracing::warn!(
+                            "failed to create emergency snapshot parent directory {}: {e}",
+                            parent.display()
+                        );
+                    }
                 }
-                let _ = std::fs::write(&path, &json);
+                if let Err(e) = std::fs::write(&path, &json) {
+                    tracing::warn!("failed to write labelled emergency snapshot {path}: {e}");
+                }
             }
             tracing::info!(
                 "emergency streaming snapshot written: phase8_logs/_emergency_streaming.json"
             );
         }
     }
+
+    // Step 3 fix: capture perf stats and drop `ctx` BEFORE stopping the
+    // IoPool. `LlamaContext::drop` calls `llama_synchronize`, which may
+    // run residual eval_callback work; if the IoPool is already gone,
+    // any submit_layer_load on that path would enter ensure_layer_loaded
+    // and hang on the layer_notify condvar (no worker exists to flip
+    // LayerStatus::Loaded). Explicit drop here keeps the destructor
+    // order deterministic and matches the LoadedModel pattern.
+    let perf = ctx.perf();
+    drop(ctx);
+    drop(sampler);
 
     // Stop I/O pool and clean up
     prefetch_state.stop_io_pool();
@@ -1210,7 +1318,6 @@ pub fn generate_with_nvme_scheduling(
         Arc::from_raw(state_ptr as *const PrefetchState);
     }
 
-    let perf = ctx.perf();
     let total_gen_time = gen_start.elapsed().as_secs_f64();
     let avg_tps = if total_gen_time > 0.0 {
         n_generated as f64 / total_gen_time
@@ -1265,8 +1372,23 @@ fn pretouch_file(path: &Path) {
 }
 
 /// Query total physical RAM. macOS uses sysctl; Linux uses sysinfo crate.
-#[cfg(target_os = "macos")]
+/// Resolve the runtime memory budget. Respects `HYPURA_MEMORY_BUDGET_GB`
+/// (via `IntelDeviations::resolve()`) — without this cap the runtime
+/// `MemoryBudget::compute` sizes the expert pool against the full real
+/// RAM (e.g. 30 GB) even when the placement solver was told to plan
+/// for a smaller box (e.g. 16 GB), which led to dramatic over-allocation
+/// of pool slots that then forced kernel paging during streaming.
+/// Returns the smaller of the platform total RAM and the deviation cap.
 fn total_physical_memory() -> u64 {
+    let raw = total_physical_memory_raw();
+    match crate::config::IntelDeviations::resolve().memory_budget_bytes {
+        Some(cap) => raw.min(cap),
+        None => raw,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn total_physical_memory_raw() -> u64 {
     unsafe {
         let mut size: u64 = 0;
         let mut len = std::mem::size_of::<u64>();
@@ -1283,7 +1405,7 @@ fn total_physical_memory() -> u64 {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn total_physical_memory() -> u64 {
+fn total_physical_memory_raw() -> u64 {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let bytes = sys.total_memory();
