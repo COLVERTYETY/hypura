@@ -15,7 +15,7 @@ that exceed physical memory to run without crashing the system.
 
 Run a 31 GB Mixtral 8x7B on a 32 GB Mac Mini at 2.2 tok/s. A 40 GB Llama 70B at 0.3 tok/s. Vanilla llama.cpp crashes on both.
 
-> **Intel-Linux port status:** see [`../findings.md`](../findings.md) for the
+> **Intel-Linux port status:** see [`findings.md`](findings.md) for the
 > canonical phase-by-phase narrative (Phases 0–8 + FP-divergence
 > investigation). Per-machine config: `hypura config show`.
 
@@ -69,9 +69,17 @@ Pool buffer size, prefetch depth, and memory budgets are computed automatically 
 
 ### Intel Arrow Lake-U (Core Ultra 7 265U, 30.8 GB RAM, NVMe ~1.4 GB/s scattered)
 
+A full Intel-Linux port (CPU+MKL and SYCL backends) was carried through
+Phases 0–8 plus an FP-divergence investigation. The canonical narrative,
+including every gate and deviation, lives in [`findings.md`](findings.md).
+The charts below are generated from that data by
+[`benchmarks/gen_intel_charts.py`](benchmarks/gen_intel_charts.py).
+
 Captured 2026-05-13 with `HYPURA_PLACEMENT_MODEL=intel_uma`,
 `HYPURA_MEMORY_BUDGET_GB=16`, default warming-off. All ledger
 entries in [`phase8_logs/matrix/`](phase8_logs/matrix/).
+
+![Hypura decode throughput on Intel Arrow Lake-U](benchmarks/charts/intel_throughput.png)
 
 | Model | Size | Mode | tok/s | Pool hit rate | Notes |
 |---|---|---|---|---|---|
@@ -82,6 +90,27 @@ entries in [`phase8_logs/matrix/`](phase8_logs/matrix/).
 | OLMoE-1B-7B Q4 (b=16 GB) | 3.9 GB | SparseMoeMmap | **39.6 ±2.3** | — | 64 experts × top-8 (12.5% activation); 3-run σ |
 | Mixtral 8x7B Q3 (b=16 GB) | 21.0 GB | ExpertStreaming | **3.58 ±0.05** | 99.6% | 3-run σ; warmup token ~2 s, sustained ~280 ms |
 
+#### Faster than stock on the production-relevant model
+
+On Gemma 4 26B-A4B (CPU+MKL), Hypura sustains **8.4 tok/s over a 1K-token
+run — 1.25× stock `llama.cpp`** — while staying quality-equivalent: a
+controlled `LD_LIBRARY_PATH` swap on a single `llama-perplexity` binary
+shows ΔPPL within stderr (0.044 on Gemma 1B, 0.217 on Gemma 4B).
+
+<p align="center">
+  <img src="benchmarks/charts/intel_vs_stock.png" width="45%" alt="Hypura vs stock llama.cpp decode throughput" />
+  <img src="benchmarks/charts/intel_ppl_parity.png" width="52%" alt="CPU forward-pass perplexity parity" />
+</p>
+
+#### The SparseMoeMmap budget cliff
+
+Hypura's placement cost model defends the `SparseMoeMmap` mode hard: Gemma 4
+holds a flat ~10 tok/s plateau from 6–16 GB, then falls off a **60× cliff**
+to ~0.16 tok/s once the budget drops below the fit threshold and the solver
+switches to all-NVMe `FullStreaming`. Deploy at ≥ 6 GB budget.
+
+![Gemma 4 26B-A4B memory-budget cliff](benchmarks/charts/intel_budget_cliff.png)
+
 **Key takeaway:** For models that fit in memory, Hypura adds zero overhead. For models that don't fit, Hypura is the difference between "runs" and "crashes." Expert-streaming on Mixtral achieves usable interactive speeds by keeping only non-expert tensors on GPU and exploiting MoE sparsity (only 2/8 experts fire per token). Dense FFN-streaming extends this to non-MoE models like Llama 70B. Pool sizes and prefetch depth scale automatically with available memory.
 
 ## Install
@@ -89,7 +118,7 @@ entries in [`phase8_logs/matrix/`](phase8_logs/matrix/).
 Hypura builds from source with Cargo. You'll need Rust 1.75+ and CMake (for the vendored llama.cpp).
 
 ```sh
-git clone --recurse-submodules https://github.com/t8/hypura.git
+git clone --recurse-submodules https://github.com/COLVERTYETY/hypura.git
 cd hypura
 cargo build --release
 ```

@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-05-14T16:59:59.337242640+00:00",
+  "timestamp": "2026-05-15T15:42:43.704013652+00:00",
   "model": {
     "name": "mixtral",
     "architecture": "llama",
@@ -19,31 +19,31 @@
     "nvme_gb": 20.015625
   },
   "config": {
-    "context": 256,
-    "max_tokens": 32,
-    "prompt": "Write a short paragraph about artificial intelligence.",
+    "context": 1024,
+    "max_tokens": 8,
+    "prompt": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ",
     "n_gpu_layers": 33
   },
   "baseline": null,
   "hypura": {
-    "prompt_eval_ms": 4420.7576340000005,
-    "prompt_tokens": 9,
-    "tok_per_sec": 2.1302331934919883,
-    "tokens_generated": 15,
-    "wall_time_ms": 26724.837995,
+    "prompt_eval_ms": 28110.794103,
+    "prompt_tokens": 110,
+    "tok_per_sec": 0.28479290393869877,
+    "tokens_generated": 8,
+    "wall_time_ms": 69413.36123400001,
     "streaming": {
-      "nvme_bytes_read": 70213828608,
-      "nvme_preads": 731,
-      "nvme_throughput_mbps_aggregate": 13081.167908308336,
-      "nvme_pread_latency_us_mean": 7002,
-      "nvme_pread_latency_us_max": 337170,
-      "iopool_queue_depth_mean": 1.9562243502051984,
+      "nvme_bytes_read": 89419022336,
+      "nvme_preads": 1191,
+      "nvme_throughput_mbps_aggregate": 2647.119290658186,
+      "nvme_pread_latency_us_mean": 27048,
+      "nvme_pread_latency_us_max": 194100,
+      "iopool_queue_depth_mean": 2.0,
       "iopool_queue_depth_max": 3,
-      "pool_hit_rate": 0.9894268745794447,
-      "pool_admissions": 144,
-      "pool_evictions": 42,
+      "pool_hit_rate": 0.9603877413734161,
+      "pool_admissions": 768,
+      "pool_evictions": 250,
       "prefetch_lookahead_actual_mean": 1.0,
-      "prefetch_ops_issued": 435,
+      "prefetch_ops_issued": 0,
       "prefetch_ops_wasted": 0
     }
   },

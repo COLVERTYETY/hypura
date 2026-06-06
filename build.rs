@@ -56,6 +56,62 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,{}", lib_path);
     }
 
+    // Full Audit (Phase 1): when HYPURA_ASAN=1 is set, libllama.so /
+    // libggml*.so are built with -fsanitize=address and contain
+    // undefined references to __asan_* / __sanitizer_* runtime
+    // symbols. The Rust binary itself is not sanitized (we stay on
+    // stable rustc), so we must explicitly link the dynamic ASAN
+    // runtime that ships with icx (libclang_rt.asan.so) into the bin
+    // so the loader can resolve the .so's NEEDED symbols at startup.
+    let asan = std::env::var("HYPURA_ASAN")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if asan {
+        // Probe icx for the runtime path. This is the same probe the
+        // wrapper uses; doing it here avoids hard-coding the oneAPI
+        // version into the build.
+        let asan_so = std::process::Command::new("icx")
+            .arg("--print-file-name=libclang_rt.asan.so")
+            .output()
+            .ok()
+            .and_then(|o| {
+                if o.status.success() {
+                    let path = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    if std::path::Path::new(&path).is_file() {
+                        Some(path)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            });
+        if let Some(asan_so) = asan_so {
+            let asan_dir = std::path::Path::new(&asan_so)
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            // Apply to all artifacts in this crate (bins, tests,
+            // benches) so the canary in tests/asan_canary.rs links
+            // cleanly. cargo:rustc-link-arg (no suffix) covers all.
+            println!("cargo:rustc-link-arg=-L{}", asan_dir);
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", asan_dir);
+            println!("cargo:rustc-link-arg=-l:libclang_rt.asan.so");
+            // Also pull in the static helper library that ASAN-ified
+            // .so deps reference (statically-linked instrumentation
+            // helpers). Without this we get __asan_register_elf_globals
+            // missing at link time.
+            println!("cargo:rustc-link-arg=-l:libclang_rt.asan_static.a");
+        } else {
+            // Soft-fail with a warning; the link will fail with a
+            // clearer error message if the runtime really is missing.
+            println!(
+                "cargo:warning=HYPURA_ASAN=1 set but libclang_rt.asan.so not found via icx; link will likely fail"
+            );
+        }
+    }
+    println!("cargo:rerun-if-env-changed=HYPURA_ASAN");
+
     println!("cargo:rerun-if-env-changed=ONEAPI_ROOT");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CPU");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SYCL");

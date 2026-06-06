@@ -1,20 +1,82 @@
 {
-  "prompt_eval_ms": 32654.987372,
+  "prompt_eval_ms": 311399.759189,
   "streaming": {
-    "iopool_queue_depth_max": 3,
-    "iopool_queue_depth_mean": 1.8324607329842932,
-    "nvme_bytes_read": 35586310144,
-    "nvme_pread_latency_us_max": 193282,
-    "nvme_pread_latency_us_mean": 12635,
-    "nvme_preads": 191,
-    "nvme_throughput_mbps_aggregate": 14062.197652029105,
-    "pool_admissions": 30,
-    "pool_evictions": 4,
-    "pool_hit_rate": 0.9753751442862639,
+    "iopool_queue_depth_max": 51,
+    "iopool_queue_depth_mean": 3.161764705882353,
+    "nvme_bytes_read": 406644195328,
+    "nvme_pread_latency_us_max": 391469,
+    "nvme_pread_latency_us_mean": 13746,
+    "nvme_preads": 8160,
+    "nvme_throughput_mbps_aggregate": 3457.2473189729026,
+    "per_layer_hits_misses": {
+      "17": [
+        201,
+        1155
+      ],
+      "18": [
+        207,
+        1260
+      ],
+      "19": [
+        195,
+        1308
+      ],
+      "20": [
+        195,
+        1275
+      ],
+      "21": [
+        207,
+        1302
+      ],
+      "22": [
+        150,
+        1302
+      ],
+      "23": [
+        207,
+        1278
+      ],
+      "24": [
+        195,
+        1305
+      ],
+      "25": [
+        171,
+        1293
+      ],
+      "26": [
+        198,
+        1287
+      ],
+      "27": [
+        144,
+        1338
+      ],
+      "28": [
+        6,
+        24
+      ],
+      "29": [
+        12,
+        24
+      ],
+      "30": [
+        12,
+        24
+      ],
+      "31": [
+        12,
+        24
+      ]
+    },
+    "pool_admissions": 4236,
+    "pool_evictions": 1406,
+    "pool_hit_rate": 0.12948317086628655,
     "prefetch_lookahead_actual_mean": 1.0,
-    "prefetch_ops_issued": 117,
+    "prefetch_ops_issued": 0,
     "prefetch_ops_wasted": 0
   },
-  "tok_per_sec": 1.228760291626202,
-  "tokens_generated": 1
+  "tok_per_sec": 1.392175317279498,
+  "tokens_generated": 128
 }

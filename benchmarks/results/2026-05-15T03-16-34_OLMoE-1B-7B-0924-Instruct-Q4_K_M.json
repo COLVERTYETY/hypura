@@ -1,0 +1,36 @@
+{
+  "timestamp": "2026-05-15T03:16:34.661071669+00:00",
+  "model": {
+    "name": "OLMoE-1B-7B-0924-Instruct-Q4_K_M",
+    "architecture": "olmoe",
+    "params": "6.9B",
+    "quant": "Q4K",
+    "size_gb": 3.9224796295166016
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 3.9224796295166016,
+    "ram_gb": 0.0,
+    "nvme_gb": 0.0
+  },
+  "config": {
+    "context": 4096,
+    "max_tokens": 128,
+    "prompt": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ",
+    "n_gpu_layers": 17
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 4185.035736,
+    "prompt_tokens": 341,
+    "tok_per_sec": 17.81570373158462,
+    "tokens_generated": 128,
+    "wall_time_ms": 11801.478866
+  },
+  "speedup": null
+}

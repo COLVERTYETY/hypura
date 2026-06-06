@@ -3,7 +3,7 @@
 Single source of truth for every known workaround, deferred fix, kill-switch,
 and silent-error path in the hypura codebase. This file is the work-tracking
 artifact for the "Full Audit" multi-session effort. New sessions should land
-**here first**, then drill into `findings.md` (history) or `RECAP.md` (status)
+**here first**, then drill into `findings.md` (history + current status)
 as needed.
 
 Cross-references:

@@ -1,0 +1,51 @@
+{
+  "timestamp": "2026-05-14T19:08:00.426517127+00:00",
+  "model": {
+    "name": "OLMoE-1B-7B-0924-Instruct-Q4_K_M",
+    "architecture": "olmoe",
+    "params": "6.9B",
+    "quant": "Q4K",
+    "size_gb": 3.9224796295166016
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 0.0,
+    "ram_gb": 0.0,
+    "nvme_gb": 3.9224796295166016
+  },
+  "config": {
+    "context": 2048,
+    "max_tokens": 4,
+    "prompt": "the quick brown fox jumps over",
+    "n_gpu_layers": 1
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 319.605086,
+    "prompt_tokens": 6,
+    "tok_per_sec": 2.6836135376637307,
+    "tokens_generated": 4,
+    "wall_time_ms": 2213.3667309999996,
+    "streaming": {
+      "nvme_bytes_read": 1525972992,
+      "nvme_preads": 6,
+      "nvme_throughput_mbps_aggregate": 1657.6807547995106,
+      "nvme_pread_latency_us_mean": 146317,
+      "nvme_pread_latency_us_max": 175421,
+      "iopool_queue_depth_mean": 13.5,
+      "iopool_queue_depth_max": 16,
+      "pool_hit_rate": 0.0,
+      "pool_admissions": 0,
+      "pool_evictions": 0,
+      "prefetch_lookahead_actual_mean": 0.0,
+      "prefetch_ops_issued": 0,
+      "prefetch_ops_wasted": 0
+    }
+  },
+  "speedup": null
+}

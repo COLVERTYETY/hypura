@@ -26,9 +26,19 @@ pub fn run(
     prompt: Option<&str>,
     prompt_tokens: Option<u32>,
     force: bool,
+    n_batch: Option<u32>,
 ) -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(run_async(model_path, baseline, context, max_tokens, prompt, prompt_tokens, force))
+    rt.block_on(run_async(
+        model_path,
+        baseline,
+        context,
+        max_tokens,
+        prompt,
+        prompt_tokens,
+        force,
+        n_batch,
+    ))
 }
 
 /// Construct a synthetic prompt of approximately `target_tokens` tokens
@@ -49,6 +59,7 @@ async fn run_async(
     prompt: Option<&str>,
     prompt_tokens: Option<u32>,
     force: bool,
+    n_batch: Option<u32>,
 ) -> anyhow::Result<()> {
     let path = Path::new(model_path);
     anyhow::ensure!(path.exists(), "Model file not found: {model_path}");
@@ -156,9 +167,12 @@ async fn run_async(
     let min_headroom: u64 = 4 * (1 << 30);
     let baseline_safe = model_total_bytes <= total_ram.saturating_sub(min_headroom);
 
+    // E4.3: honour --n-batch override; larger values cut prefill
+    // forward-pass count at the cost of larger compute-buffer reservation.
+    let effective_n_batch = n_batch.unwrap_or(512);
     let config = InferenceConfig {
         n_ctx: context,
-        n_batch: 512,
+        n_batch: effective_n_batch,
         n_threads: InferenceConfig::default().n_threads,
         sampling: SamplingParams {
             max_tokens,
@@ -314,6 +328,8 @@ async fn run_async(
             tok_per_sec_steady: r.tok_per_sec_steady,
             warmup_tokens: r.warmup_tokens,
             decode_token_ms: r.decode_token_ms.clone(),
+            prefill_batch_ms: r.prefill_batch_ms.clone(),
+            tok_per_sec_prefill_steady: r.tok_per_sec_prefill_steady,
         }),
         hypura: RunResult {
             prompt_eval_ms: hypura_result.prompt_eval_ms,
@@ -326,6 +342,8 @@ async fn run_async(
             tok_per_sec_steady: hypura_result.tok_per_sec_steady,
             warmup_tokens: hypura_result.warmup_tokens,
             decode_token_ms: hypura_result.decode_token_ms.clone(),
+            prefill_batch_ms: hypura_result.prefill_batch_ms.clone(),
+            tok_per_sec_prefill_steady: hypura_result.tok_per_sec_prefill_steady,
         },
         speedup: baseline_result
             .as_ref()
@@ -393,6 +411,23 @@ fn print_run_result(_label: &str, result: &GenerationResult, wall_ms: f64) {
         0.0
     };
     println!("    Prompt eval:    {:.1}s ({:.1} tok/s prefill)", result.prompt_eval_ms / 1000.0, prompt_tps);
+    // E4.0: per-batch prefill breakdown reveals first-batch cold cost
+    // vs steady-state. Critical for distinguishing pure-compute ceiling
+    // from per-batch overhead in the E4 optimisation work.
+    if result.prefill_batch_ms.len() > 1 {
+        println!(
+            "    Prefill batches:{} ({:.0}ms first, {:.0}ms last)",
+            result.prefill_batch_ms.len(),
+            result.prefill_batch_ms.first().copied().unwrap_or(0.0),
+            result.prefill_batch_ms.last().copied().unwrap_or(0.0),
+        );
+        if result.tok_per_sec_prefill_steady > 0.0 {
+            println!(
+                "    Prefill steady: {:.1} tok/s (drops first batch)",
+                result.tok_per_sec_prefill_steady,
+            );
+        }
+    }
     println!("    Generation:     {:.1} tok/s avg ({} tokens)", result.tok_per_sec_avg, result.tokens_generated);
     if result.warmup_tokens > 0 && result.tokens_generated > result.warmup_tokens {
         println!(
@@ -493,6 +528,12 @@ struct RunResult {
     /// when empty to keep small-run JSON tidy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     decode_token_ms: Vec<f64>,
+    /// E4.0: per-prefill-batch wall time in milliseconds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prefill_batch_ms: Vec<f64>,
+    /// E4.0: steady-state prefill tok/s (drops first batch).
+    #[serde(default)]
+    tok_per_sec_prefill_steady: f64,
 }
 
 fn save_benchmark_result(result: &BenchmarkResult) -> anyhow::Result<()> {

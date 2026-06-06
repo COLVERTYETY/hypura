@@ -1,0 +1,82 @@
+{
+  "prompt_eval_ms": 298777.11057900003,
+  "streaming": {
+    "iopool_queue_depth_max": 51,
+    "iopool_queue_depth_mean": 3.178065560501821,
+    "nvme_bytes_read": 368070492160,
+    "nvme_pread_latency_us_max": 386995,
+    "nvme_pread_latency_us_mean": 13359,
+    "nvme_preads": 7413,
+    "nvme_throughput_mbps_aggregate": 3544.3182332910324,
+    "per_layer_hits_misses": {
+      "17": [
+        102,
+        1242
+      ],
+      "18": [
+        180,
+        1299
+      ],
+      "19": [
+        213,
+        1248
+      ],
+      "20": [
+        201,
+        1125
+      ],
+      "21": [
+        174,
+        1056
+      ],
+      "22": [
+        204,
+        1146
+      ],
+      "23": [
+        174,
+        1107
+      ],
+      "24": [
+        183,
+        1050
+      ],
+      "25": [
+        177,
+        1080
+      ],
+      "26": [
+        195,
+        1164
+      ],
+      "27": [
+        150,
+        1200
+      ],
+      "28": [
+        12,
+        24
+      ],
+      "29": [
+        9,
+        24
+      ],
+      "30": [
+        15,
+        24
+      ],
+      "31": [
+        12,
+        24
+      ]
+    },
+    "pool_admissions": 4236,
+    "pool_evictions": 1406,
+    "pool_hit_rate": 0.13507492912110167,
+    "prefetch_lookahead_actual_mean": 1.0,
+    "prefetch_ops_issued": 0,
+    "prefetch_ops_wasted": 0
+  },
+  "tok_per_sec": 1.5127342528764263,
+  "tokens_generated": 128
+}

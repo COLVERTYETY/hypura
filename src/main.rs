@@ -90,6 +90,13 @@ enum Commands {
         /// Force unsafe operations (e.g. baseline with model larger than RAM)
         #[arg(long)]
         force: bool,
+        /// E4.3: override `n_batch` (max tokens per `llama_decode` call).
+        /// Affects prefill batching: a 2048-token prompt with n_batch=512
+        /// runs 4 forward passes; n_batch=2048 runs 1. Larger batches
+        /// reduce per-batch overhead at the cost of larger compute-buffer
+        /// reservation (scales ~quadratically with attention).
+        #[arg(long)]
+        n_batch: Option<u32>,
     },
     /// Print model metadata, tensor list, and placement plan
     Inspect {
@@ -126,6 +133,35 @@ enum Commands {
     Config {
         #[command(subcommand)]
         action: ConfigAction,
+    },
+    /// Stress model/context/backend teardown order (SYCL diagnostics)
+    TeardownStress {
+        /// Path to model file
+        model: String,
+        /// Number of init/load/destroy cycles
+        #[arg(long, default_value = "5")]
+        cycles: u32,
+        /// Context length for the stress context
+        #[arg(long, default_value = "512")]
+        context: u32,
+        /// Batch size passed to llama context
+        #[arg(long, default_value = "128")]
+        batch: u32,
+        /// Thread count passed to llama context
+        #[arg(long, default_value = "4")]
+        threads: i32,
+        /// n_gpu_layers used for model load
+        #[arg(long, default_value = "99")]
+        n_gpu_layers: i32,
+        /// Use mmap during model load
+        #[arg(long, default_value_t = true)]
+        use_mmap: bool,
+        /// Run one decode operation inside each cycle
+        #[arg(long, default_value_t = false)]
+        decode_smoke: bool,
+        /// Attach a no-op cb_eval callback to context construction
+        #[arg(long, default_value_t = false)]
+        with_callback: bool,
     },
 }
 
@@ -189,29 +225,7 @@ fn main() -> anyhow::Result<()> {
             seed,
             n_batch,
         ),
-        Commands::Serve { model, host, port, context } => {
-            // SYCL+Linux teardown SIGSEGV (findings.md §5.2): LlamaContext/
-            // Model/Backend Drop impls are no-ops under cfg(target_os="linux",
-            // feature="sycl") to dodge a glibc heap-corruption abort. That
-            // workaround leaks the loaded context per request, so a long-
-            // running serve OOMs the box. Refuse `serve` on that combo
-            // structurally until the teardown crash is root-caused.
-            #[cfg(all(target_os = "linux", feature = "sycl"))]
-            {
-                let _ = (model, host, port, context);
-                anyhow::bail!(
-                    "`hypura serve` is disabled on the Linux+SYCL build because a \
-                     known teardown crash workaround (no-op Drop impls) leaks the \
-                     loaded context per request and would OOM under traffic. See \
-                     findings.md §5.2. Use the CPU build (--features cpu) for serve, \
-                     or run one-shot `hypura run` invocations on SYCL."
-                );
-            }
-            #[cfg(not(all(target_os = "linux", feature = "sycl")))]
-            {
-                cli::serve::run(&model, &host, port, context)
-            }
-        },
+        Commands::Serve { model, host, port, context } => cli::serve::run(&model, &host, port, context),
         Commands::Bench {
             model,
             baseline,
@@ -220,7 +234,8 @@ fn main() -> anyhow::Result<()> {
             prompt,
             prompt_tokens,
             force,
-        } => cli::bench::run(&model, baseline, context, max_tokens, prompt.as_deref(), prompt_tokens, force),
+            n_batch,
+        } => cli::bench::run(&model, baseline, context, max_tokens, prompt.as_deref(), prompt_tokens, force, n_batch),
         Commands::Inspect {
             model,
             tensors,
@@ -241,5 +256,26 @@ fn main() -> anyhow::Result<()> {
             ConfigAction::Path => cli::config::run_path(),
             ConfigAction::Set { key, value } => cli::config::run_set(&key, &value),
         },
+        Commands::TeardownStress {
+            model,
+            cycles,
+            context,
+            batch,
+            threads,
+            n_gpu_layers,
+            use_mmap,
+            decode_smoke,
+            with_callback,
+        } => cli::teardown::run(
+            &model,
+            cycles,
+            context,
+            batch,
+            threads,
+            n_gpu_layers,
+            use_mmap,
+            decode_smoke,
+            with_callback,
+        ),
     }
 }

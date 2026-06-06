@@ -1,0 +1,52 @@
+{
+  "scenario": "cold_short",
+  "model": "Models",
+  "layer": "api",
+  "ttft_ms": 218.8,
+  "prefill_tok_s": 201.14,
+  "decode_tok_s": 78.69,
+  "total_wall_s": 1.02,
+  "prompt_tokens": 42,
+  "eval_tokens": 64,
+  "kv_reuse": "on",
+  "ts": "2026-05-18T21:26:04Z"
+}
+{
+  "scenario": "cold_2k",
+  "model": "Models",
+  "layer": "api",
+  "ttft_ms": 4760.3,
+  "prefill_tok_s": 206.50,
+  "decode_tok_s": 48.99,
+  "total_wall_s": 7.37,
+  "prompt_tokens": 981,
+  "eval_tokens": 128,
+  "kv_reuse": "on",
+  "ts": "2026-05-18T21:26:12Z"
+}
+{
+  "scenario": "warm_continuation",
+  "model": "Models",
+  "layer": "api",
+  "ttft_ms": 10.3,
+  "prefill_tok_s": 1090000000.00,
+  "decode_tok_s": 47.75,
+  "total_wall_s": 1.34,
+  "prompt_tokens": 981,
+  "eval_tokens": 64,
+  "kv_reuse": "on",
+  "ts": "2026-05-18T21:26:15Z"
+}
+{
+  "scenario": "multi_turn",
+  "model": "Models",
+  "layer": "api",
+  "ttft_ms": 863.3,
+  "prefill_tok_s": 1314.63,
+  "decode_tok_s": 45.39,
+  "total_wall_s": 2.26,
+  "prompt_tokens": 1121,
+  "eval_tokens": 64,
+  "kv_reuse": "on",
+  "ts": "2026-05-18T21:26:17Z"
+}

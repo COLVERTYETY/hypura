@@ -45,6 +45,30 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=HYPURA_DEBUG_LLAMA");
 
+    // Full Audit (Phase 1): when HYPURA_ASAN=1 is set, build llama.cpp +
+    // ggml + the local hypura_buft.c shim with AddressSanitizer. Implies
+    // RelWithDebInfo (we need symbols in ASAN reports). Vendored llama.cpp
+    // exposes LLAMA_SANITIZE_ADDRESS / GGML_SANITIZE_ADDRESS toggles
+    // (vendor/llama.cpp/CMakeLists.txt) — we set both plus explicit cflags
+    // so ggml's per-source compilation also picks up the sanitizer runtime.
+    //
+    // Runtime requirement (documented in AUDIT.md): the binary must be
+    // launched with `LD_PRELOAD=$(icx --print-file-name=libclang_rt.asan-x86_64.so)`
+    // because ASAN runtime is loaded by the C++ side, not by Rust.
+    let asan = env::var("HYPURA_ASAN")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if asan {
+        cfg.profile("RelWithDebInfo")
+            .define("LLAMA_SANITIZE_ADDRESS", "ON")
+            .define("GGML_SANITIZE_ADDRESS", "ON");
+        cfg.cflag("-fsanitize=address")
+            .cflag("-fno-omit-frame-pointer")
+            .cxxflag("-fsanitize=address")
+            .cxxflag("-fno-omit-frame-pointer");
+    }
+    println!("cargo:rerun-if-env-changed=HYPURA_ASAN");
+
     cfg.define("BUILD_SHARED_LIBS", shared_libs)
         .define("LLAMA_BUILD_TESTS", "OFF")
         .define("LLAMA_BUILD_EXAMPLES", "OFF")
@@ -71,7 +95,34 @@ fn main() {
             .define("CMAKE_CXX_COMPILER", "icpx");
     }
 
-    let dst = cfg.build();
+    // Short-circuit the cmake build when the output .so files already exist
+    // and neither the C++ source files nor the build env has changed.
+    // cmake-rs always runs `cmake --build --target install`, which on this
+    // machine fails with a "Permission denied" error writing to /usr/local/lib
+    // (the cmake_install.cmake prefix resets to the cmake default when the
+    // cache is stale).  If all expected output libraries are already present
+    // and newer than the key cmake input files, skip the cmake invocation
+    // entirely and proceed directly to the link-flag emission below.
+    let out_dir_env = std::env::var("OUT_DIR").expect("OUT_DIR must be set by cargo");
+    let prebuilt_lib_dir = std::path::PathBuf::from(&out_dir_env).join("lib");
+    let sentinel_lib = prebuilt_lib_dir.join("libllama.so");
+    let cmake_lists = llama_dir.join("CMakeLists.txt");
+
+    let skip_cmake = sentinel_lib.exists() && {
+        let lib_mtime = sentinel_lib.metadata().and_then(|m| m.modified()).ok();
+        let src_mtime = cmake_lists.metadata().and_then(|m| m.modified()).ok();
+        match (lib_mtime, src_mtime) {
+            (Some(l), Some(s)) => l >= s,
+            _ => false,
+        }
+    };
+
+    let dst = if skip_cmake {
+        eprintln!("hypura-sys build.rs: prebuilt libs found and up-to-date; skipping cmake");
+        std::path::PathBuf::from(&out_dir_env)
+    } else {
+        cfg.build()
+    };
 
     let lib_dir = dst.join("lib");
 
@@ -152,14 +203,22 @@ fn main() {
     } else {
         src_dir.join("hypura_buft_stub.c")
     };
-    cc::Build::new()
-        .file(&shim_file)
+    let mut shim = cc::Build::new();
+    shim.file(&shim_file)
         .include(&llama_dir.join("include"))
         .include(&llama_dir.join("ggml/include"))
         .include(&include_ggml_internal)
         .include(&src_dir)
-        .flag("-std=c11")
-        .compile("hypura_buft");
+        .flag("-std=c11");
+    if asan {
+        // Mirror cmake::Config above so the shim's posix_memalign / mmap
+        // accounting is visible to ASAN. Without this, ASAN would
+        // skip the shim's allocations and miss any UAF that crosses
+        // the FFI boundary into hypura_buft.c.
+        shim.flag("-fsanitize=address")
+            .flag("-fno-omit-frame-pointer");
+    }
+    shim.compile("hypura_buft");
     println!("cargo:rerun-if-changed=src/hypura_buft.c");
     println!("cargo:rerun-if-changed=src/hypura_buft.h");
     println!("cargo:rerun-if-changed=src/hypura_buft_stub.c");

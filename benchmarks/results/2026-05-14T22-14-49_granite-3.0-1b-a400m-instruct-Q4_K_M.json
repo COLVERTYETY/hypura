@@ -1,0 +1,51 @@
+{
+  "timestamp": "2026-05-14T22:14:49.074440309+00:00",
+  "model": {
+    "name": "granite-3.0-1b-a400m-instruct-Q4_K_M",
+    "architecture": "granitemoe",
+    "params": "1.3B",
+    "quant": "Q4K",
+    "size_gb": 0.7637848481535912
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 0.08263250440359116,
+    "ram_gb": 0.0,
+    "nvme_gb": 0.68115234375
+  },
+  "config": {
+    "context": 2048,
+    "max_tokens": 1,
+    "prompt": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ",
+    "n_gpu_layers": 25
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 1673.774627,
+    "prompt_tokens": 188,
+    "tok_per_sec": 2.882890279704069,
+    "tokens_generated": 1,
+    "wall_time_ms": 2648.6451779999998,
+    "streaming": {
+      "nvme_bytes_read": 1392439296,
+      "nvme_preads": 147,
+      "nvme_throughput_mbps_aggregate": 2077.3566094687144,
+      "nvme_pread_latency_us_mean": 4348,
+      "nvme_pread_latency_us_max": 12858,
+      "iopool_queue_depth_mean": 2.0,
+      "iopool_queue_depth_max": 3,
+      "pool_hit_rate": 0.9582007793234569,
+      "pool_admissions": 132,
+      "pool_evictions": 38,
+      "prefetch_lookahead_actual_mean": 1.0,
+      "prefetch_ops_issued": 0,
+      "prefetch_ops_wasted": 0
+    }
+  },
+  "speedup": null
+}

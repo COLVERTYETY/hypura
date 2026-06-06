@@ -1,0 +1,805 @@
+2026-05-15T15:47:42.859585Z  WARN hypura: running with Intel-port deviations: IntelDeviations { placement_cost_model: IntelUma, iopool_workers: None, memory_budget_bytes: Some(17179869184), kv_pinning_policy: UpstreamHeuristic, iopool_min_block_size: None, expert_pool_role_admission: false, expert_pool_slots_multiplier: 1.0 }
+2026-05-15T15:47:42.863829Z  INFO hypura::scheduler::placement: HYPURA_MEMORY_BUDGET_GB active: capping placement RAM at 16.0 GB (real 30.8 GB)
+2026-05-15T15:47:42.863940Z  INFO hypura::scheduler::placement: Expert-streaming: 1.0 GB non-expert resident, 20.0 GB expert on NVMe
+2026-05-15T15:47:42.863943Z  INFO hypura::scheduler::placement: Expert-streaming placement: non-expert tensors on GPU/RAM, experts on NVMe
+  NVMe scheduling: ENABLED (96 tensors on SSD)
+
+Hypura: Loading model
+────────────────────────────────────────────────
+  GPU (SYCL):  1005.3 MB (32 layers, n_gpu_layers=33)
+  NVMe:         20.0 GB (32 layers)
+  Experience:   FAST — suitable for real-time chat
+Loading model...
+
+register_backend: registered backend SYCL (1 devices)
+register_device: registered device SYCL0 (Intel(R) Graphics [0x7d41])
+register_backend: registered backend CPU (1 devices)
+register_device: registered device CPU (Intel(R) Core(TM) Ultra 7 265U)
+2026-05-15T15:47:42.915638Z  INFO hypura::compute::inference: NVMe scheduling: 96 tensors on custom buffer type
+llama_model_loader: loaded meta data with 40 key-value pairs and 323 tensors from /home/nstas/.local/hypura-build/models/mixtral.gguf (version GGUF V3 (latest))
+llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+llama_model_loader: - kv   0:                       general.architecture str              = llama
+llama_model_loader: - kv   1:                               general.type str              = model
+llama_model_loader: - kv   2:                               general.name str              = Mistralai Mixtral 8x7B Instruct v0.1
+llama_model_loader: - kv   3:                            general.version str              = v0.1
+llama_model_loader: - kv   4:                           general.finetune str              = Instruct
+llama_model_loader: - kv   5:                           general.basename str              = mistralai-Mixtral
+llama_model_loader: - kv   6:                         general.size_label str              = 8x7B
+llama_model_loader: - kv   7:                            general.license str              = apache-2.0
+llama_model_loader: - kv   8:                   general.base_model.count u32              = 1
+llama_model_loader: - kv   9:                  general.base_model.0.name str              = Mixtral 8x7B v0.1
+llama_model_loader: - kv  10:               general.base_model.0.version str              = v0.1
+llama_model_loader: - kv  11:          general.base_model.0.organization str              = Mistralai
+llama_model_loader: - kv  12:              general.base_model.0.repo_url str              = https://huggingface.co/mistralai/Mixt...
+llama_model_loader: - kv  13:                          general.languages arr[str,5]       = ["fr", "it", "de", "es", "en"]
+llama_model_loader: - kv  14:                          llama.block_count u32              = 32
+llama_model_loader: - kv  15:                       llama.context_length u32              = 32768
+llama_model_loader: - kv  16:                     llama.embedding_length u32              = 4096
+llama_model_loader: - kv  17:                  llama.feed_forward_length u32              = 14336
+llama_model_loader: - kv  18:                 llama.attention.head_count u32              = 32
+llama_model_loader: - kv  19:              llama.attention.head_count_kv u32              = 8
+llama_model_loader: - kv  20:                       llama.rope.freq_base f32              = 1000000.000000
+llama_model_loader: - kv  21:     llama.attention.layer_norm_rms_epsilon f32              = 0.000010
+llama_model_loader: - kv  22:                         llama.expert_count u32              = 8
+llama_model_loader: - kv  23:                    llama.expert_used_count u32              = 2
+llama_model_loader: - kv  24:                          general.file_type u32              = 12
+llama_model_loader: - kv  25:                           llama.vocab_size u32              = 32000
+llama_model_loader: - kv  26:                 llama.rope.dimension_count u32              = 128
+llama_model_loader: - kv  27:                       tokenizer.ggml.model str              = llama
+llama_model_loader: - kv  28:                         tokenizer.ggml.pre str              = default
+llama_model_loader: - kv  29:                      tokenizer.ggml.tokens arr[str,32000]   = ["<unk>", "<s>", "</s>", "<0x00>", "<...
+llama_model_loader: - kv  30:                      tokenizer.ggml.scores arr[f32,32000]   = [-1000.000000, -1000.000000, -1000.00...
+llama_model_loader: - kv  31:                  tokenizer.ggml.token_type arr[i32,32000]   = [3, 3, 3, 6, 6, 6, 6, 6, 6, 6, 6, 6, ...
+llama_model_loader: - kv  32:                tokenizer.ggml.bos_token_id u32              = 1
+llama_model_loader: - kv  33:                tokenizer.ggml.eos_token_id u32              = 2
+llama_model_loader: - kv  34:            tokenizer.ggml.unknown_token_id u32              = 0
+llama_model_loader: - kv  35:               tokenizer.ggml.add_bos_token bool             = true
+llama_model_loader: - kv  36:               tokenizer.ggml.add_eos_token bool             = false
+llama_model_loader: - kv  37:                    tokenizer.chat_template str              = {%- if messages[0]['role'] == 'system...
+llama_model_loader: - kv  38:            tokenizer.ggml.add_space_prefix bool             = false
+llama_model_loader: - kv  39:               general.quantization_version u32              = 2
+llama_model_loader: - type  f32:   97 tensors
+llama_model_loader: - type q8_0:   64 tensors
+llama_model_loader: - type q3_K:   97 tensors
+llama_model_loader: - type q4_K:   30 tensors
+llama_model_loader: - type q5_K:   34 tensors
+llama_model_loader: - type q6_K:    1 tensors
+print_info: file format = GGUF V3 (latest)
+print_info: file type   = Q3_K - Medium
+print_info: file size   = 21.00 GiB (3.86 BPW) 
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+llama_prepare_model_devices: using device SYCL0 (Intel(R) Graphics [0x7d41]) (unknown id) - 29172 MiB free
+init_tokenizer: initializing tokenizer for type 1
+load: 0 unused tokens
+load: control token:      0 '<unk>' is not marked as EOG
+load: control token:      1 '<s>' is not marked as EOG
+load: printing all EOG tokens:
+load:   - 2 ('</s>')
+load: special tokens cache size = 3
+load: token to piece cache size = 0.1637 MB
+print_info: arch                  = llama
+print_info: vocab_only            = 0
+print_info: no_alloc              = 0
+print_info: n_ctx_train           = 32768
+print_info: n_embd                = 4096
+print_info: n_embd_inp            = 4096
+print_info: n_layer               = 32
+print_info: n_head                = 32
+print_info: n_head_kv             = 8
+print_info: n_rot                 = 128
+print_info: n_swa                 = 0
+print_info: is_swa_any            = 0
+print_info: n_embd_head_k         = 128
+print_info: n_embd_head_v         = 128
+print_info: n_gqa                 = 4
+print_info: n_embd_k_gqa          = 1024
+print_info: n_embd_v_gqa          = 1024
+print_info: f_norm_eps            = 0.0e+00
+print_info: f_norm_rms_eps        = 1.0e-05
+print_info: f_clamp_kqv           = 0.0e+00
+print_info: f_max_alibi_bias      = 0.0e+00
+print_info: f_logit_scale         = 0.0e+00
+print_info: f_attn_scale          = 0.0e+00
+print_info: f_attn_value_scale    = 0.0000
+print_info: n_ff                  = 14336
+print_info: n_expert              = 8
+print_info: n_expert_used         = 2
+print_info: n_expert_groups       = 0
+print_info: n_group_used          = 0
+print_info: causal attn           = 1
+print_info: pooling type          = -1
+print_info: rope type             = 0
+print_info: rope scaling          = linear
+print_info: freq_base_train       = 1000000.0
+print_info: freq_scale_train      = 1
+print_info: n_ctx_orig_yarn       = 32768
+print_info: rope_yarn_log_mul     = 0.0000
+print_info: rope_finetuned        = unknown
+print_info: model type            = 8x7B
+print_info: model params          = 46.70 B
+print_info: general.name          = Mistralai Mixtral 8x7B Instruct v0.1
+print_info: vocab type            = SPM
+print_info: n_vocab               = 32000
+print_info: n_merges              = 0
+print_info: BOS token             = 1 '<s>'
+print_info: EOS token             = 2 '</s>'
+print_info: UNK token             = 0 '<unk>'
+print_info: LF token              = 13 '<0x0A>'
+print_info: EOG token             = 2 '</s>'
+print_info: max token length      = 48
+load_tensors: loading model tensors, this can take a while... (mmap = false, direct_io = false)
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+load_tensors: layer   0 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   1 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   2 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   3 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   4 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   5 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   6 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   7 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   8 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   9 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  10 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  11 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  12 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  13 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  14 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  15 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  16 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  17 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  18 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  19 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  20 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  21 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  22 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  23 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  24 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  25 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  26 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  27 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  28 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  29 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  30 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  31 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  32 assigned to device SYCL0, is_swa = 0
+create_tensor: loading tensor token_embd.weight
+create_tensor: loading tensor output_norm.weight
+create_tensor: loading tensor output.weight
+create_tensor: loading tensor blk.0.attn_norm.weight
+create_tensor: loading tensor blk.0.attn_q.weight
+create_tensor: loading tensor blk.0.attn_k.weight
+create_tensor: loading tensor blk.0.attn_v.weight
+create_tensor: loading tensor blk.0.attn_output.weight
+create_tensor: loading tensor blk.0.ffn_norm.weight
+create_tensor: loading tensor blk.0.ffn_gate_inp.weight
+tensor blk.0.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.0.ffn_gate_exps.weight
+tensor blk.0.ffn_down_exps.weight (308 MiB q5_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.0.ffn_down_exps.weight
+tensor blk.0.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.0.ffn_up_exps.weight
+create_tensor: loading tensor blk.1.attn_norm.weight
+create_tensor: loading tensor blk.1.attn_q.weight
+create_tensor: loading tensor blk.1.attn_k.weight
+create_tensor: loading tensor blk.1.attn_v.weight
+create_tensor: loading tensor blk.1.attn_output.weight
+create_tensor: loading tensor blk.1.ffn_norm.weight
+create_tensor: loading tensor blk.1.ffn_gate_inp.weight
+tensor blk.1.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.1.ffn_gate_exps.weight
+tensor blk.1.ffn_down_exps.weight (308 MiB q5_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.1.ffn_down_exps.weight
+tensor blk.1.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.1.ffn_up_exps.weight
+create_tensor: loading tensor blk.2.attn_norm.weight
+create_tensor: loading tensor blk.2.attn_q.weight
+create_tensor: loading tensor blk.2.attn_k.weight
+create_tensor: loading tensor blk.2.attn_v.weight
+create_tensor: loading tensor blk.2.attn_output.weight
+create_tensor: loading tensor blk.2.ffn_norm.weight
+create_tensor: loading tensor blk.2.ffn_gate_inp.weight
+tensor blk.2.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.2.ffn_gate_exps.weight
+tensor blk.2.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.2.ffn_down_exps.weight
+tensor blk.2.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.2.ffn_up_exps.weight
+create_tensor: loading tensor blk.3.attn_norm.weight
+create_tensor: loading tensor blk.3.attn_q.weight
+create_tensor: loading tensor blk.3.attn_k.weight
+create_tensor: loading tensor blk.3.attn_v.weight
+create_tensor: loading tensor blk.3.attn_output.weight
+create_tensor: loading tensor blk.3.ffn_norm.weight
+create_tensor: loading tensor blk.3.ffn_gate_inp.weight
+tensor blk.3.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.3.ffn_gate_exps.weight
+tensor blk.3.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.3.ffn_down_exps.weight
+tensor blk.3.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.3.ffn_up_exps.weight
+create_tensor: loading tensor blk.4.attn_norm.weight
+create_tensor: loading tensor blk.4.attn_q.weight
+create_tensor: loading tensor blk.4.attn_k.weight
+create_tensor: loading tensor blk.4.attn_v.weight
+create_tensor: loading tensor blk.4.attn_output.weight
+create_tensor: loading tensor blk.4.ffn_norm.weight
+create_tensor: loading tensor blk.4.ffn_gate_inp.weight
+tensor blk.4.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.4.ffn_gate_exps.weight
+tensor blk.4.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.4.ffn_down_exps.weight
+tensor blk.4.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.4.ffn_up_exps.weight
+create_tensor: loading tensor blk.5.attn_norm.weight
+create_tensor: loading tensor blk.5.attn_q.weight
+create_tensor: loading tensor blk.5.attn_k.weight
+create_tensor: loading tensor blk.5.attn_v.weight
+create_tensor: loading tensor blk.5.attn_output.weight
+create_tensor: loading tensor blk.5.ffn_norm.weight
+create_tensor: loading tensor blk.5.ffn_gate_inp.weight
+tensor blk.5.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.5.ffn_gate_exps.weight
+tensor blk.5.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.5.ffn_down_exps.weight
+tensor blk.5.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.5.ffn_up_exps.weight
+create_tensor: loading tensor blk.6.attn_norm.weight
+create_tensor: loading tensor blk.6.attn_q.weight
+create_tensor: loading tensor blk.6.attn_k.weight
+create_tensor: loading tensor blk.6.attn_v.weight
+create_tensor: loading tensor blk.6.attn_output.weight
+create_tensor: loading tensor blk.6.ffn_norm.weight
+create_tensor: loading tensor blk.6.ffn_gate_inp.weight
+tensor blk.6.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.6.ffn_gate_exps.weight
+tensor blk.6.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.6.ffn_down_exps.weight
+tensor blk.6.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.6.ffn_up_exps.weight
+create_tensor: loading tensor blk.7.attn_norm.weight
+create_tensor: loading tensor blk.7.attn_q.weight
+create_tensor: loading tensor blk.7.attn_k.weight
+create_tensor: loading tensor blk.7.attn_v.weight
+create_tensor: loading tensor blk.7.attn_output.weight
+create_tensor: loading tensor blk.7.ffn_norm.weight
+create_tensor: loading tensor blk.7.ffn_gate_inp.weight
+tensor blk.7.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.7.ffn_gate_exps.weight
+tensor blk.7.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.7.ffn_down_exps.weight
+tensor blk.7.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.7.ffn_up_exps.weight
+create_tensor: loading tensor blk.8.attn_norm.weight
+create_tensor: loading tensor blk.8.attn_q.weight
+create_tensor: loading tensor blk.8.attn_k.weight
+create_tensor: loading tensor blk.8.attn_v.weight
+create_tensor: loading tensor blk.8.attn_output.weight
+create_tensor: loading tensor blk.8.ffn_norm.weight
+create_tensor: loading tensor blk.8.ffn_gate_inp.weight
+tensor blk.8.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.8.ffn_gate_exps.weight
+tensor blk.8.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.8.ffn_down_exps.weight
+tensor blk.8.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.8.ffn_up_exps.weight
+create_tensor: loading tensor blk.9.attn_norm.weight
+create_tensor: loading tensor blk.9.attn_q.weight
+create_tensor: loading tensor blk.9.attn_k.weight
+create_tensor: loading tensor blk.9.attn_v.weight
+create_tensor: loading tensor blk.9.attn_output.weight
+create_tensor: loading tensor blk.9.ffn_norm.weight
+create_tensor: loading tensor blk.9.ffn_gate_inp.weight
+tensor blk.9.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.9.ffn_gate_exps.weight
+tensor blk.9.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.9.ffn_down_exps.weight
+tensor blk.9.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.9.ffn_up_exps.weight
+create_tensor: loading tensor blk.10.attn_norm.weight
+create_tensor: loading tensor blk.10.attn_q.weight
+create_tensor: loading tensor blk.10.attn_k.weight
+create_tensor: loading tensor blk.10.attn_v.weight
+create_tensor: loading tensor blk.10.attn_output.weight
+create_tensor: loading tensor blk.10.ffn_norm.weight
+create_tensor: loading tensor blk.10.ffn_gate_inp.weight
+tensor blk.10.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.10.ffn_gate_exps.weight
+tensor blk.10.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.10.ffn_down_exps.weight
+tensor blk.10.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.10.ffn_up_exps.weight
+create_tensor: loading tensor blk.11.attn_norm.weight
+create_tensor: loading tensor blk.11.attn_q.weight
+create_tensor: loading tensor blk.11.attn_k.weight
+create_tensor: loading tensor blk.11.attn_v.weight
+create_tensor: loading tensor blk.11.attn_output.weight
+create_tensor: loading tensor blk.11.ffn_norm.weight
+create_tensor: loading tensor blk.11.ffn_gate_inp.weight
+tensor blk.11.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.11.ffn_gate_exps.weight
+tensor blk.11.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.11.ffn_down_exps.weight
+tensor blk.11.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.11.ffn_up_exps.weight
+create_tensor: loading tensor blk.12.attn_norm.weight
+create_tensor: loading tensor blk.12.attn_q.weight
+create_tensor: loading tensor blk.12.attn_k.weight
+create_tensor: loading tensor blk.12.attn_v.weight
+create_tensor: loading tensor blk.12.attn_output.weight
+create_tensor: loading tensor blk.12.ffn_norm.weight
+create_tensor: loading tensor blk.12.ffn_gate_inp.weight
+tensor blk.12.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.12.ffn_gate_exps.weight
+tensor blk.12.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.12.ffn_down_exps.weight
+tensor blk.12.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.12.ffn_up_exps.weight
+create_tensor: loading tensor blk.13.attn_norm.weight
+create_tensor: loading tensor blk.13.attn_q.weight
+create_tensor: loading tensor blk.13.attn_k.weight
+create_tensor: loading tensor blk.13.attn_v.weight
+create_tensor: loading tensor blk.13.attn_output.weight
+create_tensor: loading tensor blk.13.ffn_norm.weight
+create_tensor: loading tensor blk.13.ffn_gate_inp.weight
+tensor blk.13.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.13.ffn_gate_exps.weight
+tensor blk.13.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.13.ffn_down_exps.weight
+tensor blk.13.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.13.ffn_up_exps.weight
+create_tensor: loading tensor blk.14.attn_norm.weight
+create_tensor: loading tensor blk.14.attn_q.weight
+create_tensor: loading tensor blk.14.attn_k.weight
+create_tensor: loading tensor blk.14.attn_v.weight
+create_tensor: loading tensor blk.14.attn_output.weight
+create_tensor: loading tensor blk.14.ffn_norm.weight
+create_tensor: loading tensor blk.14.ffn_gate_inp.weight
+tensor blk.14.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.14.ffn_gate_exps.weight
+tensor blk.14.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.14.ffn_down_exps.weight
+tensor blk.14.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.14.ffn_up_exps.weight
+create_tensor: loading tensor blk.15.attn_norm.weight
+create_tensor: loading tensor blk.15.attn_q.weight
+create_tensor: loading tensor blk.15.attn_k.weight
+create_tensor: loading tensor blk.15.attn_v.weight
+create_tensor: loading tensor blk.15.attn_output.weight
+create_tensor: loading tensor blk.15.ffn_norm.weight
+create_tensor: loading tensor blk.15.ffn_gate_inp.weight
+tensor blk.15.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.15.ffn_gate_exps.weight
+tensor blk.15.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.15.ffn_down_exps.weight
+tensor blk.15.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.15.ffn_up_exps.weight
+create_tensor: loading tensor blk.16.attn_norm.weight
+create_tensor: loading tensor blk.16.attn_q.weight
+create_tensor: loading tensor blk.16.attn_k.weight
+create_tensor: loading tensor blk.16.attn_v.weight
+create_tensor: loading tensor blk.16.attn_output.weight
+create_tensor: loading tensor blk.16.ffn_norm.weight
+create_tensor: loading tensor blk.16.ffn_gate_inp.weight
+tensor blk.16.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.16.ffn_gate_exps.weight
+tensor blk.16.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.16.ffn_down_exps.weight
+tensor blk.16.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.16.ffn_up_exps.weight
+create_tensor: loading tensor blk.17.attn_norm.weight
+create_tensor: loading tensor blk.17.attn_q.weight
+create_tensor: loading tensor blk.17.attn_k.weight
+create_tensor: loading tensor blk.17.attn_v.weight
+create_tensor: loading tensor blk.17.attn_output.weight
+create_tensor: loading tensor blk.17.ffn_norm.weight
+create_tensor: loading tensor blk.17.ffn_gate_inp.weight
+tensor blk.17.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.17.ffn_gate_exps.weight
+tensor blk.17.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.17.ffn_down_exps.weight
+tensor blk.17.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.17.ffn_up_exps.weight
+create_tensor: loading tensor blk.18.attn_norm.weight
+create_tensor: loading tensor blk.18.attn_q.weight
+create_tensor: loading tensor blk.18.attn_k.weight
+create_tensor: loading tensor blk.18.attn_v.weight
+create_tensor: loading tensor blk.18.attn_output.weight
+create_tensor: loading tensor blk.18.ffn_norm.weight
+create_tensor: loading tensor blk.18.ffn_gate_inp.weight
+tensor blk.18.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.18.ffn_gate_exps.weight
+tensor blk.18.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.18.ffn_down_exps.weight
+tensor blk.18.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.18.ffn_up_exps.weight
+create_tensor: loading tensor blk.19.attn_norm.weight
+create_tensor: loading tensor blk.19.attn_q.weight
+create_tensor: loading tensor blk.19.attn_k.weight
+create_tensor: loading tensor blk.19.attn_v.weight
+create_tensor: loading tensor blk.19.attn_output.weight
+create_tensor: loading tensor blk.19.ffn_norm.weight
+create_tensor: loading tensor blk.19.ffn_gate_inp.weight
+tensor blk.19.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.19.ffn_gate_exps.weight
+tensor blk.19.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.19.ffn_down_exps.weight
+tensor blk.19.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.19.ffn_up_exps.weight
+create_tensor: loading tensor blk.20.attn_norm.weight
+create_tensor: loading tensor blk.20.attn_q.weight
+create_tensor: loading tensor blk.20.attn_k.weight
+create_tensor: loading tensor blk.20.attn_v.weight
+create_tensor: loading tensor blk.20.attn_output.weight
+create_tensor: loading tensor blk.20.ffn_norm.weight
+create_tensor: loading tensor blk.20.ffn_gate_inp.weight
+tensor blk.20.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.20.ffn_gate_exps.weight
+tensor blk.20.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.20.ffn_down_exps.weight
+tensor blk.20.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.20.ffn_up_exps.weight
+create_tensor: loading tensor blk.21.attn_norm.weight
+create_tensor: loading tensor blk.21.attn_q.weight
+create_tensor: loading tensor blk.21.attn_k.weight
+create_tensor: loading tensor blk.21.attn_v.weight
+create_tensor: loading tensor blk.21.attn_output.weight
+create_tensor: loading tensor blk.21.ffn_norm.weight
+create_tensor: loading tensor blk.21.ffn_gate_inp.weight
+tensor blk.21.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.21.ffn_gate_exps.weight
+tensor blk.21.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.21.ffn_down_exps.weight
+tensor blk.21.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.21.ffn_up_exps.weight
+create_tensor: loading tensor blk.22.attn_norm.weight
+create_tensor: loading tensor blk.22.attn_q.weight
+create_tensor: loading tensor blk.22.attn_k.weight
+create_tensor: loading tensor blk.22.attn_v.weight
+create_tensor: loading tensor blk.22.attn_output.weight
+create_tensor: loading tensor blk.22.ffn_norm.weight
+create_tensor: loading tensor blk.22.ffn_gate_inp.weight
+tensor blk.22.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.22.ffn_gate_exps.weight
+tensor blk.22.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.22.ffn_down_exps.weight
+tensor blk.22.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.22.ffn_up_exps.weight
+create_tensor: loading tensor blk.23.attn_norm.weight
+create_tensor: loading tensor blk.23.attn_q.weight
+create_tensor: loading tensor blk.23.attn_k.weight
+create_tensor: loading tensor blk.23.attn_v.weight
+create_tensor: loading tensor blk.23.attn_output.weight
+create_tensor: loading tensor blk.23.ffn_norm.weight
+create_tensor: loading tensor blk.23.ffn_gate_inp.weight
+tensor blk.23.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.23.ffn_gate_exps.weight
+tensor blk.23.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.23.ffn_down_exps.weight
+tensor blk.23.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.23.ffn_up_exps.weight
+create_tensor: loading tensor blk.24.attn_norm.weight
+create_tensor: loading tensor blk.24.attn_q.weight
+create_tensor: loading tensor blk.24.attn_k.weight
+create_tensor: loading tensor blk.24.attn_v.weight
+create_tensor: loading tensor blk.24.attn_output.weight
+create_tensor: loading tensor blk.24.ffn_norm.weight
+create_tensor: loading tensor blk.24.ffn_gate_inp.weight
+tensor blk.24.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.24.ffn_gate_exps.weight
+tensor blk.24.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.24.ffn_down_exps.weight
+tensor blk.24.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.24.ffn_up_exps.weight
+create_tensor: loading tensor blk.25.attn_norm.weight
+create_tensor: loading tensor blk.25.attn_q.weight
+create_tensor: loading tensor blk.25.attn_k.weight
+create_tensor: loading tensor blk.25.attn_v.weight
+create_tensor: loading tensor blk.25.attn_output.weight
+create_tensor: loading tensor blk.25.ffn_norm.weight
+create_tensor: loading tensor blk.25.ffn_gate_inp.weight
+tensor blk.25.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.25.ffn_gate_exps.weight
+tensor blk.25.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.25.ffn_down_exps.weight
+tensor blk.25.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.25.ffn_up_exps.weight
+create_tensor: loading tensor blk.26.attn_norm.weight
+create_tensor: loading tensor blk.26.attn_q.weight
+create_tensor: loading tensor blk.26.attn_k.weight
+create_tensor: loading tensor blk.26.attn_v.weight
+create_tensor: loading tensor blk.26.attn_output.weight
+create_tensor: loading tensor blk.26.ffn_norm.weight
+create_tensor: loading tensor blk.26.ffn_gate_inp.weight
+tensor blk.26.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.26.ffn_gate_exps.weight
+tensor blk.26.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.26.ffn_down_exps.weight
+tensor blk.26.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.26.ffn_up_exps.weight
+create_tensor: loading tensor blk.27.attn_norm.weight
+create_tensor: loading tensor blk.27.attn_q.weight
+create_tensor: loading tensor blk.27.attn_k.weight
+create_tensor: loading tensor blk.27.attn_v.weight
+create_tensor: loading tensor blk.27.attn_output.weight
+create_tensor: loading tensor blk.27.ffn_norm.weight
+create_tensor: loading tensor blk.27.ffn_gate_inp.weight
+tensor blk.27.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.27.ffn_gate_exps.weight
+tensor blk.27.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.27.ffn_down_exps.weight
+tensor blk.27.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.27.ffn_up_exps.weight
+create_tensor: loading tensor blk.28.attn_norm.weight
+create_tensor: loading tensor blk.28.attn_q.weight
+create_tensor: loading tensor blk.28.attn_k.weight
+create_tensor: loading tensor blk.28.attn_v.weight
+create_tensor: loading tensor blk.28.attn_output.weight
+create_tensor: loading tensor blk.28.ffn_norm.weight
+create_tensor: loading tensor blk.28.ffn_gate_inp.weight
+tensor blk.28.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.28.ffn_gate_exps.weight
+tensor blk.28.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.28.ffn_down_exps.weight
+tensor blk.28.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.28.ffn_up_exps.weight
+create_tensor: loading tensor blk.29.attn_norm.weight
+create_tensor: loading tensor blk.29.attn_q.weight
+create_tensor: loading tensor blk.29.attn_k.weight
+create_tensor: loading tensor blk.29.attn_v.weight
+create_tensor: loading tensor blk.29.attn_output.weight
+create_tensor: loading tensor blk.29.ffn_norm.weight
+create_tensor: loading tensor blk.29.ffn_gate_inp.weight
+tensor blk.29.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.29.ffn_gate_exps.weight
+tensor blk.29.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.29.ffn_down_exps.weight
+tensor blk.29.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.29.ffn_up_exps.weight
+create_tensor: loading tensor blk.30.attn_norm.weight
+create_tensor: loading tensor blk.30.attn_q.weight
+create_tensor: loading tensor blk.30.attn_k.weight
+create_tensor: loading tensor blk.30.attn_v.weight
+create_tensor: loading tensor blk.30.attn_output.weight
+create_tensor: loading tensor blk.30.ffn_norm.weight
+create_tensor: loading tensor blk.30.ffn_gate_inp.weight
+tensor blk.30.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.30.ffn_gate_exps.weight
+tensor blk.30.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.30.ffn_down_exps.weight
+tensor blk.30.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.30.ffn_up_exps.weight
+create_tensor: loading tensor blk.31.attn_norm.weight
+create_tensor: loading tensor blk.31.attn_q.weight
+create_tensor: loading tensor blk.31.attn_k.weight
+create_tensor: loading tensor blk.31.attn_v.weight
+create_tensor: loading tensor blk.31.attn_output.weight
+create_tensor: loading tensor blk.31.ffn_norm.weight
+create_tensor: loading tensor blk.31.ffn_gate_inp.weight
+tensor blk.31.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.31.ffn_gate_exps.weight
+tensor blk.31.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.31.ffn_down_exps.weight
+tensor blk.31.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.31.ffn_up_exps.weight
+done_getting_tensors: tensor 'token_embd.weight' (q3_K) (and 96 others) cannot be used with preferred buffer type SYCL_Host, using CPU instead
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+load_tensors: offloading output layer to GPU
+load_tensors: offloading 31 repeating layers to GPU
+load_tensors: offloaded 33/33 layers to GPU
+load_tensors:          CPU model buffer size =    53.71 MiB
+load_tensors:  Hypura_NVMe model buffer size = 20496.00 MiB
+load_tensors:        SYCL0 model buffer size =   951.55 MiB
+load_all_data: no device found for buffer type CPU for async uploads
+load_all_data: no device found for buffer type Hypura_NVMe for async uploads
+.........................................................................................get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+Build with Macros:
+  GGML_SYCL_FORCE_MMQ: no
+  GGML_SYCL_F16: yes
+  GGML_SYCL_GRAPH: yes
+  GGML_SYCL_DNNL: yes
+  GGML_SYCL_SUPPORT_LEVEL_ZERO: yes
+Running with Environment Variables:
+  GGML_SYCL_DEBUG: 0
+  GGML_SYCL_DISABLE_OPT: 0
+  GGML_SYCL_DISABLE_GRAPH: 1
+  GGML_SYCL_ENABLE_LEVEL_ZERO: 1
+  GGML_SYCL_DISABLE_DNN: 0
+  GGML_SYCL_PRIORITIZE_DMMV: 0
+  GGML_SYCL_ENABLE_FLASH_ATTN: 0
+Found 1 SYCL devices:
+|  |                   |                                       |       |Max    |        |Max  |Global |                     |
+|  |                   |                                       |       |compute|Max work|sub  |mem    |                     |
+|ID|        Device Type|                                   Name|Version|units  |group   |group|size   |       Driver version|
+|--|-------------------|---------------------------------------|-------|-------|--------|-----|-------|---------------------|
+| 0| [level_zero:gpu:0]|                Intel Graphics [0x7d41]|  12.70|     64|    1024|   32| 30589M|         1.3.29735+27|
+SYCL Optimization Feature:
+|ID|        Device Type|Reorder|
+|--|-------------------|-------|
+| 0| [level_zero:gpu:0]|      Y|
+load_all_data: using async uploads for device SYCL0, buffer type SYCL0, backend SYCL0
+......
+2026-05-15T15:47:52.557601Z  INFO hypura::compute::nvme_backend: MoE expert layouts: 96 fused tensors across 32 layers (8 experts, 2 used/token)
+2026-05-15T15:47:52.557831Z  INFO hypura::compute::nvme_backend: Loaded co-activation data from /home/nstas/.hypura/coactivation/mixtral.json
+2026-05-15T15:47:52.557949Z  INFO hypura::compute::inference: NVMe streaming mode: 20.02 GB NVMe spill, est. committed 23.1 GB + 20.0 GB NVMe > 26.8 GB limit
+2026-05-15T15:47:52.557967Z  INFO hypura::compute::inference: Memory budget: 5.3 GB committed (1.1 GPU + 0.5 KV + 0.5 Metal + 3.2 OS), 27.7 GB available
+2026-05-15T15:47:52.558025Z  INFO hypura::compute::nvme_backend: Expert pool: 18 slots × 323.0 MB = 5813.3 MB total
+2026-05-15T15:47:53.100817Z  INFO hypura::compute::nvme_backend: Released loading buffer, pool active
+2026-05-15T15:47:53.100857Z  INFO hypura::compute::inference: Expert-streaming mode: 20.02 GB expert tensors on NVMe, 5813 MB pool (18 slots), 21.9 GB available
+2026-05-15T15:47:53.154604Z  INFO hypura::compute::nvme_backend::iopool: I/O pool started: 2 workers
+2026-05-15T15:47:53.154636Z  INFO hypura::compute::inference: Prefetch state: 96 tensors across 32 layers
+llama_context: constructing llama_context
+llama_context: n_seq_max     = 1
+llama_context: n_ctx         = 4096
+llama_context: n_ctx_seq     = 4096
+llama_context: n_batch       = 512
+llama_context: n_ubatch      = 512
+llama_context: causal_attn   = 1
+llama_context: flash_attn    = auto
+llama_context: kv_unified    = false
+llama_context: freq_base     = 1000000.0
+llama_context: freq_scale    = 1
+llama_context: n_ctx_seq (4096) < n_ctx_train (32768) -- the full capacity of the model will not be utilized
+set_abort_callback: call
+llama_context:  SYCL_Host  output buffer size =     0.12 MiB
+llama_kv_cache: layer   0: dev = SYCL0
+llama_kv_cache: layer   1: dev = SYCL0
+llama_kv_cache: layer   2: dev = SYCL0
+llama_kv_cache: layer   3: dev = SYCL0
+llama_kv_cache: layer   4: dev = SYCL0
+llama_kv_cache: layer   5: dev = SYCL0
+llama_kv_cache: layer   6: dev = SYCL0
+llama_kv_cache: layer   7: dev = SYCL0
+llama_kv_cache: layer   8: dev = SYCL0
+llama_kv_cache: layer   9: dev = SYCL0
+llama_kv_cache: layer  10: dev = SYCL0
+llama_kv_cache: layer  11: dev = SYCL0
+llama_kv_cache: layer  12: dev = SYCL0
+llama_kv_cache: layer  13: dev = SYCL0
+llama_kv_cache: layer  14: dev = SYCL0
+llama_kv_cache: layer  15: dev = SYCL0
+llama_kv_cache: layer  16: dev = SYCL0
+llama_kv_cache: layer  17: dev = SYCL0
+llama_kv_cache: layer  18: dev = SYCL0
+llama_kv_cache: layer  19: dev = SYCL0
+llama_kv_cache: layer  20: dev = SYCL0
+llama_kv_cache: layer  21: dev = SYCL0
+llama_kv_cache: layer  22: dev = SYCL0
+llama_kv_cache: layer  23: dev = SYCL0
+llama_kv_cache: layer  24: dev = SYCL0
+llama_kv_cache: layer  25: dev = SYCL0
+llama_kv_cache: layer  26: dev = SYCL0
+llama_kv_cache: layer  27: dev = SYCL0
+llama_kv_cache: layer  28: dev = SYCL0
+llama_kv_cache: layer  29: dev = SYCL0
+llama_kv_cache: layer  30: dev = SYCL0
+llama_kv_cache: layer  31: dev = SYCL0
+llama_kv_cache:      SYCL0 KV buffer size =   512.00 MiB
+llama_kv_cache: size =  512.00 MiB (  4096 cells,  32 layers,  1/1 seqs), K (f16):  256.00 MiB, V (f16):  256.00 MiB
+llama_kv_cache: attn_rot_k = 0, n_embd_head_k_all = 128
+llama_kv_cache: attn_rot_v = 0, n_embd_head_k_all = 128
+llama_context: enumerating backends
+llama_context: backend_ptrs.size() = 2
+sched_reserve: reserving ...
+sched_reserve: max_nodes = 2584
+sched_reserve: reserving full memory module
+sched_reserve: worst-case: n_tokens = 512, n_seqs = 1, n_outputs = 1
+graph_reserve: reserving a graph for ubatch with n_tokens =    1, n_seqs =  1, n_outputs =    1
+sched_reserve: layer 0 is assigned to device SYCL0 but the Flash Attention tensor is assigned to device CPU (usually due to missing support)
+sched_reserve: Flash Attention was auto, set to disabled
+sched_reserve: resolving fused Gated Delta Net support:
+graph_reserve: reserving a graph for ubatch with n_tokens =    1, n_seqs =  1, n_outputs =    1
+sched_reserve: fused Gated Delta Net (autoregressive) enabled
+graph_reserve: reserving a graph for ubatch with n_tokens =   16, n_seqs =  1, n_outputs =   16
+sched_reserve: fused Gated Delta Net (chunked) enabled
+graph_reserve: reserving a graph for ubatch with n_tokens =  512, n_seqs =  1, n_outputs =  512
+graph_reserve: reserving a graph for ubatch with n_tokens =    1, n_seqs =  1, n_outputs =    1
+graph_reserve: reserving a graph for ubatch with n_tokens =  512, n_seqs =  1, n_outputs =  512
+sched_reserve:      SYCL0 compute buffer size =   296.01 MiB
+sched_reserve:  SYCL_Host compute buffer size =   184.03 MiB
+sched_reserve: graph nodes  = 1670
+sched_reserve: graph splits = 66
+sched_reserve: reserve took 3.26 ms, sched copies = 1
+2026-05-15T15:47:53.236008Z  INFO hypura::compute::nvme_backend: Cache warming disabled (default off; set HYPURA_CACHE_WARMING=on to re-enable)
+ a city that needs no introduction. Paris
+I/O Trace Summary (8 tokens):
+────────────────────────────────────────────────
+  Layer requests: 9291 hit (prefetch ready), 501 stalled (had to wait)
+  Avg stall per layer:  57.0 ms
+  Total I/O stall:      28547.3 ms (79%)
+  Total decode (compute):22892.4 ms (64%)
+  Dead time (other):    0.0 ms (0%)
+  Layers released:      0
+  I/O pool throughput:  2.54 GB/s (30.7 GB in 12088.2ms worker time)
+  Wall time:            36014.3 ms
+
+  Per-token detail (first 3):
+    Token 1: decode=8259ms, stalls=73 (17692ms total), hits=2103
+      Layer 0: stall 355ms (727 MB, 2.05 GB/s)
+      Layer 1: stall 350ms (727 MB, 2.08 GB/s)
+      Layer 2: stall 322ms (668 MB, 2.07 GB/s)
+      Layer 3: stall 326ms (668 MB, 2.05 GB/s)
+      Layer 4: stall 325ms (668 MB, 2.06 GB/s)
+      Layer 5: stall 314ms (668 MB, 2.13 GB/s)
+      Layer 6: stall 328ms (668 MB, 2.03 GB/s)
+      Layer 7: stall 316ms (668 MB, 2.11 GB/s)
+      Layer 8: stall 312ms (668 MB, 2.14 GB/s)
+      Layer 9: stall 314ms (668 MB, 2.13 GB/s)
+      Layer 10: stall 332ms (668 MB, 2.01 GB/s)
+      Layer 11: stall 310ms (668 MB, 2.16 GB/s)
+      Layer 12: stall 314ms (668 MB, 2.13 GB/s)
+      Layer 13: stall 301ms (668 MB, 2.22 GB/s)
+      Layer 14: stall 303ms (668 MB, 2.20 GB/s)
+      Layer 15: stall 314ms (668 MB, 2.13 GB/s)
+      Layer 16: stall 306ms (668 MB, 2.18 GB/s)
+      Layer 17: stall 295ms (668 MB, 2.26 GB/s)
+      Layer 18: stall 300ms (668 MB, 2.23 GB/s)
+      Layer 19: stall 352ms (668 MB, 1.90 GB/s)
+      Layer 20: stall 294ms (668 MB, 2.28 GB/s)
+      Layer 21: stall 333ms (668 MB, 2.01 GB/s)
+      Layer 22: stall 295ms (668 MB, 2.26 GB/s)
+      Layer 23: stall 299ms (668 MB, 2.23 GB/s)
+      Layer 24: stall 295ms (668 MB, 2.27 GB/s)
+      Layer 25: stall 306ms (668 MB, 2.18 GB/s)
+      Layer 26: stall 319ms (668 MB, 2.09 GB/s)
+      Layer 27: stall 298ms (668 MB, 2.24 GB/s)
+      Layer 28: stall 331ms (668 MB, 2.02 GB/s)
+      Layer 29: stall 337ms (668 MB, 1.98 GB/s)
+      Layer 30: stall 302ms (668 MB, 2.21 GB/s)
+      Layer 31: stall 341ms (668 MB, 1.96 GB/s)
+      Layer 0: stall 237ms (727 MB, 3.07 GB/s)
+      Layer 0: stall 79ms (727 MB, 9.24 GB/s)
+      Layer 1: stall 272ms (727 MB, 2.68 GB/s)
+      Layer 2: stall 306ms (668 MB, 2.18 GB/s)
+      Layer 3: stall 271ms (668 MB, 2.46 GB/s)
+      Layer 4: stall 320ms (668 MB, 2.09 GB/s)
+      Layer 5: stall 247ms (668 MB, 2.71 GB/s)
+      Layer 6: stall 235ms (668 MB, 2.85 GB/s)
+      Layer 7: stall 233ms (668 MB, 2.87 GB/s)
+      Layer 7: stall 72ms (668 MB, 9.30 GB/s)
+      Layer 8: stall 194ms (668 MB, 3.44 GB/s)
+      Layer 9: stall 195ms (668 MB, 3.42 GB/s)
+      Layer 9: stall 39ms (668 MB, 16.97 GB/s)
+      Layer 10: stall 280ms (668 MB, 2.39 GB/s)
+      Layer 11: stall 244ms (668 MB, 2.73 GB/s)
+      Layer 11: stall 37ms (668 MB, 18.05 GB/s)
+      Layer 12: stall 237ms (668 MB, 2.82 GB/s)
+      Layer 12: stall 37ms (668 MB, 18.12 GB/s)
+      Layer 13: stall 303ms (668 MB, 2.20 GB/s)
+      Layer 14: stall 255ms (668 MB, 2.62 GB/s)
+      Layer 15: stall 228ms (668 MB, 2.93 GB/s)
+      Layer 16: stall 263ms (668 MB, 2.54 GB/s)
+      Layer 17: stall 268ms (668 MB, 2.49 GB/s)
+      Layer 18: stall 231ms (668 MB, 2.89 GB/s)
+      Layer 19: stall 248ms (668 MB, 2.70 GB/s)
+      Layer 20: stall 153ms (668 MB, 4.36 GB/s)
+      Layer 20: stall 37ms (668 MB, 17.98 GB/s)
+      Layer 21: stall 260ms (668 MB, 2.57 GB/s)
+      Layer 22: stall 188ms (668 MB, 3.56 GB/s)
+      Layer 23: stall 62ms (668 MB, 10.82 GB/s)
+      Layer 23: stall 9ms (668 MB, 71.23 GB/s)
+      Layer 24: stall 62ms (668 MB, 10.72 GB/s)
+      Layer 24: stall 9ms (668 MB, 72.66 GB/s)
+      Layer 25: stall 203ms (668 MB, 3.28 GB/s)
+      Layer 26: stall 249ms (668 MB, 2.68 GB/s)
+      Layer 27: stall 268ms (668 MB, 2.49 GB/s)
+      Layer 28: stall 207ms (668 MB, 3.22 GB/s)
+      Layer 29: stall 262ms (668 MB, 2.55 GB/s)
+      Layer 30: stall 207ms (668 MB, 3.22 GB/s)
+      Layer 31: stall 18ms (668 MB, 38.15 GB/s)
+      Layer 31: stall 29ms (668 MB, 22.75 GB/s)
+    Token 2: decode=1814ms, stalls=62 (1278ms total), hits=1026
+    Token 3: decode=1768ms, stalls=59 (1248ms total), hits=1029
+
+2026-05-15T15:48:28.572526Z  INFO hypura::compute::nvme_backend: co-activation matrix persisted: /home/nstas/.hypura/coactivation/mixtral.json (next run can warm-cache)
+2026-05-15T15:48:28.572606Z  INFO hypura::compute::inference: emergency streaming snapshot written: phase8_logs/_emergency_streaming.json
+~llama_context:      SYCL0 compute buffer size is 296.0117 MiB, matches expectation of 296.0117 MiB
+~llama_context:  SYCL_Host compute buffer size is 184.0293 MiB, matches expectation of 184.0293 MiB
+2026-05-15T15:48:28.573419Z  INFO hypura::compute::nvme_backend: Co-activation data saved to /home/nstas/.hypura/coactivation/mixtral.json
+
+
+Generation complete:
+  Prompt tokens:      6
+  Generated tokens:   8
+  Prompt eval:        12441.2 ms (0.5 tok/s)
+  Generation:         0.3 tok/s (avg)

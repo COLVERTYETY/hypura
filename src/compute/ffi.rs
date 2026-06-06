@@ -51,11 +51,6 @@ impl LlamaBackend {
 
 impl Drop for LlamaBackend {
     fn drop(&mut self) {
-        // Same Linux+SYCL teardown workaround: don't tear down the
-        // backend at all on SYCL; let process exit reclaim.
-        if cfg!(target_os = "linux") && cfg!(feature = "sycl") {
-            return;
-        }
         unsafe { hypura_sys::llama_backend_free() }
     }
 }
@@ -219,11 +214,6 @@ impl LlamaModel {
 
 impl Drop for LlamaModel {
     fn drop(&mut self) {
-        // Same Linux+SYCL teardown workaround as LlamaContext: skip the
-        // free path that triggers heap corruption on Arrow Lake-U.
-        if cfg!(target_os = "linux") && cfg!(feature = "sycl") {
-            return;
-        }
         if !self.ptr.is_null() {
             unsafe { hypura_sys::llama_model_free(self.ptr) }
         }
@@ -321,6 +311,27 @@ impl LlamaContext {
         }
     }
 
+    /// Remove KV cache positions from `from_pos` (inclusive) to the end
+    /// of the sequence.  Used by `PersistentKvState` to roll back the cache
+    /// when a new request shares only a prefix of the previously-cached prompt.
+    ///
+    /// `from_pos = 0` clears the entire sequence.  Passing `-1` as `from_pos`
+    /// is interpreted by llama.cpp as "no lower bound", so use 0 to clear all.
+    pub fn clear_kv_from(&mut self, from_pos: i32) -> bool {
+        let mem = unsafe { hypura_sys::llama_get_memory(self.ptr) };
+        if mem.is_null() {
+            return false;
+        }
+        // llama_memory_seq_rm(mem, seq_id, p0, p1): removes [p0, p1).
+        // Passing p1 = -1 removes from p0 to the end of the sequence.
+        unsafe { hypura_sys::llama_memory_seq_rm(mem, 0, from_pos, -1) }
+    }
+
+    /// Clear all KV cache positions for sequence 0.
+    pub fn clear_kv_all(&mut self) -> bool {
+        self.clear_kv_from(0)
+    }
+
     /// Get performance counters.
     pub fn perf(&self) -> PerfData {
         let data = unsafe { hypura_sys::llama_perf_context(self.ptr) };
@@ -343,18 +354,13 @@ impl Drop for LlamaContext {
         if self.ptr.is_null() {
             return;
         }
-        // Linux+SYCL workaround: libllama's ggml_backend_sched_free hits a
-        // glibc heap-corruption abort on Arrow Lake-U (Intel SYCL backend +
-        // ggml-sycl from llama.cpp 66c4f9ded). Stock llama-simple does not
-        // exhibit it. Generation completes correctly; only teardown
-        // corrupts. Until root-caused upstream, deliberately leak the
-        // context on this configuration — the kernel reclaims at exit and
-        // CLI / batch usage is fine. The `serve` subcommand will need a
-        // real fix before going to production on SYCL.
-        if cfg!(target_os = "linux") && cfg!(feature = "sycl") {
-            return;
+        unsafe {
+            // SYCL work can still be queued when context teardown starts.
+            // Synchronize before free to avoid releasing backend resources
+            // while kernels are still in flight.
+            hypura_sys::llama_synchronize(self.ptr);
+            hypura_sys::llama_free(self.ptr);
         }
-        unsafe { hypura_sys::llama_free(self.ptr) }
     }
 }
 

@@ -1,0 +1,20 @@
+{
+  "prompt_eval_ms": 20908.393468,
+  "streaming": {
+    "iopool_queue_depth_max": 265,
+    "iopool_queue_depth_mean": 52.09767971418476,
+    "nvme_bytes_read": 2160750362624,
+    "nvme_pread_latency_us_max": 350496,
+    "nvme_pread_latency_us_mean": 16905,
+    "nvme_preads": 25471,
+    "nvme_throughput_mbps_aggregate": 4785.53469502109,
+    "pool_admissions": 792,
+    "pool_evictions": 258,
+    "pool_hit_rate": 0.44825094363450124,
+    "prefetch_lookahead_actual_mean": 1.0,
+    "prefetch_ops_issued": 22507,
+    "prefetch_ops_wasted": 0
+  },
+  "tok_per_sec": 0.08843538197589036,
+  "tokens_generated": 8
+}

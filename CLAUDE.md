@@ -72,8 +72,8 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): 
 
 ## Intel Linux port status
 
-**Canonical narrative:** [`../findings.md`](../findings.md).
-Roadmap: `roadmap2.md` v0.4. Baselines: `INTEL_PORT_BASELINE.md`.
+**Canonical narrative:** [`findings.md`](findings.md) (tracks the roadmap
+v0.4 spec gates). Baselines: `INTEL_PORT_BASELINE.md`.
 Toolchain pins: `INTEL_PORT_TOOLCHAIN.md`. Phase 8 raw logs:
 `phase8_logs/`.
 
@@ -96,7 +96,7 @@ When validating on Linux, `source /opt/intel/oneapi/setvars.sh` and
 `export MKL_THREADING_LAYER=TBB` first.
 
 <!-- The phase-by-phase block previously duplicated here has been
-removed. Read `../findings.md` for the canonical version. -->
+removed. Read `findings.md` for the canonical version. -->
 
 <!-- BEGIN removed-status-block (kept commented to preserve provenance) ----
 - Phase 0 (env + 4-cell baseline): done.
@@ -164,7 +164,7 @@ removed. Read `../findings.md` for the canonical version. -->
     now documented (mmvq assert, NaN PPL, garbage at high ngl).
   - Two `IntelDeviations` env knobs landed: `HYPURA_IOPOOL_WORKERS`
     and `HYPURA_MEMORY_BUDGET_GB`. Both upstream-faithful by default.
-  - Full writeup in `../findings.md` §12 and `INTEL_PORT_BASELINE.md`
+  - Full writeup in `findings.md` §12 and `INTEL_PORT_BASELINE.md`
     Phase 8 section. Raw logs in `phase8_logs/`.
 
 ### Substrate handoff to follow-up
@@ -190,7 +190,7 @@ work produced a substrate that is functionally done. Phase 8 is no
 longer "complete the MVP"; it's "exercise the substrate against the
 workload it was built for." Phase 8 failure modes generate research
 questions for the branchpredictorMoE follow-up — they do not
-invalidate the substrate. Full framing in `../findings.md` §9.
+invalidate the substrate. Full framing in `findings.md` §9.
 
 ### Pre-Phase-8 results (use these as Phase 8 design inputs)
 
@@ -233,7 +233,7 @@ invalidate the substrate. Full framing in `../findings.md` §9.
 
   This is a real reason to favor CPU for Phase 8 streaming
   independent of perf considerations. Detailed in
-  `../findings.md` §5.2.
+  `findings.md` §5.2.
 
      END removed-status-block ---->
 

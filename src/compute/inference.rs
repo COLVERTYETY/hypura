@@ -82,6 +82,71 @@ pub struct GenerationResult {
     /// computing arbitrary percentiles / histograms after the fact.
     #[serde(default)]
     pub decode_token_ms: Vec<f64>,
+    /// E4.0: per-prefill-batch wall time in milliseconds. Indexed by
+    /// chunk order. Empty for runs that did not record per-batch
+    /// timings. With `n_batch = 512` and a 2048-token prompt this
+    /// has 4 entries. First entry typically dwarfs the rest because
+    /// it includes cold-cache I/O; remaining entries reveal steady-
+    /// state prefill rate independent of cold-start.
+    #[serde(default)]
+    pub prefill_batch_ms: Vec<f64>,
+    /// E4.0: steady-state prefill tok/s, computed after dropping the
+    /// first prefill batch (which is dominated by cold I/O). For runs
+    /// with only one prefill batch, equals overall prefill rate.
+    #[serde(default)]
+    pub tok_per_sec_prefill_steady: f64,
+    /// Number of prompt tokens that were satisfied by the persistent KV
+    /// cache and did NOT require re-prefill.  Non-zero only when
+    /// `HYPURA_KV_REUSE=on` and the new prompt shares a prefix with the
+    /// previous request's cached token sequence.  The benchmark script
+    /// and the serve-path logs use this to confirm KV reuse is active
+    /// and to quantify the prefill saving per turn.
+    #[serde(default)]
+    pub kv_reuse_skipped_tokens: u32,
+}
+
+/// Persistent KV cache state for cross-request prefix reuse.
+///
+/// Enabled by `HYPURA_KV_REUSE=on`.  Stores the live `LlamaContext` and the
+/// token IDs of the prompt portion that was last decoded into it.  On each new
+/// request the handler finds the longest common prefix between the new prompt
+/// and `cached_tokens`, truncates the KV back to that boundary with
+/// `clear_kv_from`, then decodes only the incremental tokens.
+///
+/// This amortises the ~5-minute Mixtral prefill over multiple turns in the same
+/// conversation when they share a common system-prompt / project-context prefix
+/// — which is the normal opencode workload.  See findings.md §20.7 §4.
+pub struct PersistentKvState {
+    /// The live context kept between requests.
+    pub ctx: LlamaContext,
+    /// Token IDs currently resident in the KV cache (sequence 0, positions 0..cached_len).
+    pub cached_tokens: Vec<i32>,
+}
+
+impl PersistentKvState {
+    /// Length of the cached prefix in tokens.
+    pub fn cached_len(&self) -> u32 {
+        self.cached_tokens.len() as u32
+    }
+
+    /// Find the length of the longest common prefix between `new_tokens` and
+    /// the cached tokens.  O(min(len)) scan; safe for large contexts.
+    pub fn common_prefix_len(&self, new_tokens: &[i32]) -> usize {
+        self.cached_tokens
+            .iter()
+            .zip(new_tokens.iter())
+            .take_while(|(a, b)| a == b)
+            .count()
+    }
+
+    /// Roll the KV back to `keep_len` tokens and discard the rest.
+    /// Calling this with `keep_len == 0` clears the entire cache.
+    pub fn truncate_to(&mut self, keep_len: usize) {
+        if keep_len < self.cached_tokens.len() {
+            self.ctx.clear_kv_from(keep_len as i32);
+            self.cached_tokens.truncate(keep_len);
+        }
+    }
 }
 
 /// A loaded model that can serve multiple generation requests.
@@ -98,6 +163,10 @@ pub struct LoadedModel {
     _controller: Option<Box<HypuraBuftController>>,
     prefetch_state: Option<Arc<PrefetchState>>,
     keep_resident: bool,
+    /// Optional cross-request KV prefix cache.  Populated on first request when
+    /// `HYPURA_KV_REUSE=on`; the stored `LlamaContext` is reused on subsequent
+    /// requests that share a common prompt prefix.
+    pub persistent_kv: Option<PersistentKvState>,
 }
 
 // SAFETY: All access to LoadedModel is serialized under std::sync::Mutex
@@ -197,6 +266,7 @@ pub fn load_model(
             _controller: None,
             prefetch_state: None,
             keep_resident: false,
+            persistent_kv: None,
         });
     }
 
@@ -312,12 +382,40 @@ pub fn load_model(
         _controller: Some(controller),
         prefetch_state: Some(prefetch_state),
         keep_resident,
+        persistent_kv: None,
     })
 }
 
 /// Generate text from a pre-loaded model.
 ///
 /// Creates a fresh context + sampler per request. The model itself is reused.
+/// Build a `LlamaContext` with the NVMe eval callback wired up (or a plain
+/// context if no prefetch state is present).  The `PrefetchState` Arc is kept
+/// alive by `LoadedModel.prefetch_state`; the raw pointer here is only used as
+/// the cb_eval_user_data value that llama.cpp passes back on each layer eval.
+fn make_context(loaded: &LoadedModel) -> anyhow::Result<LlamaContext> {
+    let config = &loaded.config;
+    if let Some(ref prefetch_state) = loaded.prefetch_state {
+        let state_ptr = Arc::into_raw(prefetch_state.clone()) as *mut std::ffi::c_void;
+        let ctx = LlamaContext::new_with_callback(
+            &loaded.model,
+            config.n_ctx,
+            config.n_batch,
+            config.n_threads,
+            Some(eval_callback),
+            state_ptr,
+        )?;
+        // Reconstruct the Arc to decrement refcount (Arc::into_raw incremented it;
+        // the PrefetchState remains alive through LoadedModel.prefetch_state).
+        unsafe {
+            Arc::from_raw(state_ptr as *const PrefetchState);
+        }
+        Ok(ctx)
+    } else {
+        LlamaContext::new(&loaded.model, config.n_ctx, config.n_batch, config.n_threads)
+    }
+}
+
 pub fn generate_from_loaded(
     loaded: &mut LoadedModel,
     params: GenerateFromLoadedParams<'_>,
@@ -329,46 +427,111 @@ pub fn generate_from_loaded(
         telemetry,
     } = params;
 
-    // Build context — with or without NVMe callback
-    let config = &loaded.config;
-    let mut ctx = if let Some(ref prefetch_state) = loaded.prefetch_state {
-        let state_ptr = Arc::into_raw(prefetch_state.clone()) as *mut std::ffi::c_void;
-        let ctx = LlamaContext::new_with_callback(
-            &loaded.model,
-            config.n_ctx,
-            config.n_batch,
-            config.n_threads,
-            Some(eval_callback),
-            state_ptr,
-        )?;
-        // Immediately convert back to avoid leak — the PrefetchState is kept alive
-        // by the Arc in LoadedModel, not by this raw pointer.
-        unsafe {
-            Arc::from_raw(state_ptr as *const PrefetchState);
-        }
-        ctx
-    } else {
-        LlamaContext::new(&loaded.model, config.n_ctx, config.n_batch, config.n_threads)?
-    };
-
-    let mut sampler = LlamaSampler::new(sampling);
+    let kv_reuse = std::env::var("HYPURA_KV_REUSE")
+        .map(|v| v == "on" || v == "1" || v == "true")
+        .unwrap_or(false);
 
     let tokens = loaded.model.tokenize(prompt, true, true);
     let prompt_len = tokens.len() as u32;
     anyhow::ensure!(!tokens.is_empty(), "Prompt tokenized to zero tokens");
 
-    // Prefetch NVMe layers before prompt eval
-    if let Some(ref state) = loaded.prefetch_state {
-        state.prefetch_all_nvme();
-    }
+    // Track how many prompt tokens were served from the persistent KV cache
+    // without re-prefill.  Populated inside the kv_reuse branch; stays 0
+    // on the cold-start path or when KV reuse is disabled.
+    let mut kv_reuse_skipped: u32 = 0;
 
-    // Process prompt
+    let config = &loaded.config;
+    let mut sampler = LlamaSampler::new(sampling);
     let prompt_start = Instant::now();
-    let batch_size = config.n_batch as usize;
-    for chunk in tokens.chunks(batch_size) {
-        ctx.decode(chunk)?;
-    }
-    let prompt_ms = prompt_start.elapsed().as_secs_f64() * 1000.0;
+
+    // Build (or reuse) the context and run prefill.
+    // The KV-reuse path keeps the LlamaContext alive in `loaded.persistent_kv`
+    // across requests.  On each request it finds the longest common prefix between
+    // the new prompt and the cached tokens, rolls the KV back to that boundary,
+    // and decodes only the incremental portion — amortising the expensive prefill
+    // over successive conversation turns that share a system-prompt prefix.
+    let (mut ctx, prompt_ms) = if kv_reuse {
+        let common_len = loaded
+            .persistent_kv
+            .as_ref()
+            .map(|kv| kv.common_prefix_len(&tokens))
+            .unwrap_or(0);
+
+        let existing_len = loaded
+            .persistent_kv
+            .as_ref()
+            .map(|kv| kv.cached_len() as usize)
+            .unwrap_or(0);
+
+        if let Some(ref mut kv) = loaded.persistent_kv {
+            // Roll back to the common prefix if the new prompt diverges
+            if common_len < existing_len {
+                kv.truncate_to(common_len);
+                tracing::debug!(
+                    "KV reuse: rolled back from {} to {} tokens (divergence at token {})",
+                    existing_len,
+                    common_len,
+                    common_len,
+                );
+            }
+        } else {
+            // First request: create and store the context
+            let ctx = make_context(loaded)?;
+            loaded.persistent_kv = Some(PersistentKvState {
+                ctx,
+                cached_tokens: Vec::new(),
+            });
+        }
+
+        // Decode the incremental portion of the prompt (tokens after the common prefix)
+        let incremental = &tokens[common_len..];
+        kv_reuse_skipped = common_len as u32;
+        if !incremental.is_empty() {
+            if let Some(ref state) = loaded.prefetch_state {
+                state.prefetch_all_nvme();
+            }
+            let kv = loaded.persistent_kv.as_mut().unwrap();
+            let batch_size = config.n_batch as usize;
+            for chunk in incremental.chunks(batch_size) {
+                kv.ctx.decode(chunk)?;
+            }
+            kv.cached_tokens.extend_from_slice(incremental);
+        }
+        let prompt_ms = prompt_start.elapsed().as_secs_f64() * 1000.0;
+
+        // Always log KV reuse status so benchmark scripts and serve logs
+        // can confirm the feature is active and measure per-turn savings.
+        tracing::info!(
+            "KV reuse [serve]: turn skipped={} / total={} prompt tokens; \
+             incremental prefill {} tokens in {:.1} ms ({})",
+            kv_reuse_skipped,
+            prompt_len,
+            incremental.len(),
+            prompt_ms,
+            if kv_reuse_skipped > 0 { "WARM" } else { "COLD" },
+        );
+
+        // Temporarily take the context out to run generation, then return it.
+        // We can't hold `loaded.persistent_kv` as a borrow while also mutably
+        // borrowing `loaded` for prefetch/model access, so we swap it out.
+        let kv_state = loaded.persistent_kv.take().unwrap();
+        (kv_state.ctx, prompt_ms)
+    } else {
+        // Original path: fresh context per request.
+        let mut ctx = make_context(loaded)?;
+
+        // Prefetch NVMe layers before prompt eval
+        if let Some(ref state) = loaded.prefetch_state {
+            state.prefetch_all_nvme();
+        }
+
+        let batch_size = config.n_batch as usize;
+        for chunk in tokens.chunks(batch_size) {
+            ctx.decode(chunk)?;
+        }
+        let prompt_ms = prompt_start.elapsed().as_secs_f64() * 1000.0;
+        (ctx, prompt_ms)
+    };
 
     // Generation loop
     let mut generated_text = String::new();
@@ -418,6 +581,15 @@ pub fn generate_from_loaded(
         }
 
         ctx.decode(&[token_id])?;
+
+        // Track generated token IDs for KV reuse: the decode above extended the
+        // KV with this token, so we append it to cached_tokens so the next
+        // request can find a match including the full response.
+        if kv_reuse {
+            if let Some(ref mut kv) = loaded.persistent_kv {
+                kv.cached_tokens.push(token_id);
+            }
+        }
     }
 
     let perf = ctx.perf();
@@ -427,6 +599,27 @@ pub fn generate_from_loaded(
     } else {
         0.0
     };
+
+    // Return the context to persistent_kv for the next request.  The context
+    // was swapped out of persistent_kv before generation; restore it now so it
+    // survives to the next call.  The cached_tokens accumulated the prompt AND
+    // the generated response during the loop above (via the in-loop push); the
+    // `tokens` vec (prompt only) becomes the new base if persistent_kv was None.
+    if kv_reuse {
+        let cached = loaded
+            .persistent_kv
+            .take()
+            .map(|kv| kv.cached_tokens)
+            .unwrap_or_else(|| tokens.clone());
+        loaded.persistent_kv = Some(PersistentKvState {
+            ctx,
+            cached_tokens: cached,
+        });
+        tracing::debug!(
+            "KV reuse: cached {} tokens for next request",
+            loaded.persistent_kv.as_ref().map_or(0, |kv| kv.cached_len()),
+        );
+    }
 
     Ok(GenerationResult {
         text: generated_text,
@@ -440,6 +633,9 @@ pub fn generate_from_loaded(
         tok_per_sec_steady: avg_tps,
         warmup_tokens: 0,
         decode_token_ms: Vec::new(),
+        prefill_batch_ms: Vec::new(),
+        tok_per_sec_prefill_steady: 0.0,
+        kv_reuse_skipped_tokens: kv_reuse_skipped,
     })
 }
 
@@ -664,6 +860,9 @@ pub fn generate_blocking(
         tok_per_sec_steady: avg_tps,
         warmup_tokens: 0,
         decode_token_ms: Vec::new(),
+        prefill_batch_ms: Vec::new(),
+        tok_per_sec_prefill_steady: 0.0,
+        kv_reuse_skipped_tokens: 0,
     })
 }
 
@@ -875,7 +1074,11 @@ pub fn generate_with_nvme_scheduling(
             .unwrap_or(1);
         let num_slots = memory_budget.pool_slots(expert_slot_size, 6, 18);
         let pool = controller.activate_expert_pool(gguf, num_experts, num_slots)?;
-        let memory_budget = memory_budget.with_pool(pool.pool_size as u64);
+        // Clone-then-shadow so the outer-scope `memory_budget` stays
+        // available for downstream code (notably the E4.2 resident-MoE
+        // budget check, which needs the pre-resident `available` figure
+        // alongside `pool_bytes`).
+        let memory_budget = memory_budget.clone().with_pool(pool.pool_size as u64);
         tracing::info!(
             "Expert-streaming mode: {:.2} GB expert tensors on NVMe, {:.0} MB pool ({} slots), {:.1} GB available",
             nvme_bytes as f64 / (1u64 << 30) as f64,
@@ -926,7 +1129,7 @@ pub fn generate_with_nvme_scheduling(
             .unwrap_or(1);
         let num_slots = memory_budget.pool_slots(ffn_slot_size, 6, 24);
         let pool = controller.activate_dense_ffn_pool(gguf, num_slots)?;
-        let _memory_budget = memory_budget.with_pool(pool.pool_size as u64);
+        let _memory_budget = memory_budget.clone().with_pool(pool.pool_size as u64);
         tracing::info!(
             "Dense FFN-streaming mode: {:.2} GB FFN tensors on NVMe, {:.0} MB pool ({} slots), {:.1} GB available",
             nvme_bytes as f64 / (1u64 << 30) as f64,
@@ -1112,8 +1315,115 @@ pub fn generate_with_nvme_scheduling(
         }
     }
 
-    // Eagerly prefetch NVMe layers before the first forward pass.
+    // E4.2 Mode 1/2: resident-MoE activation. When
+    // `HYPURA_MOE_RESIDENT=on` is set, allocate a non-evicting buffer
+    // for as many MoE layers' expert tensors as fit in the available
+    // memory budget (after pool). For each resident layer the
+    // eval_callback short-circuits expert loading entirely (no pool
+    // slot allocation, no pread, just a pointer rewrite). Layers not
+    // covered by the resident budget continue to stream via the pool —
+    // this is Mode 2 partial residency.
+    //
+    // Mode 1 (full residency for ALL streamed layers) is the special
+    // case where `resident_budget >= total_moe_bytes`; on Mixtral 8x7B
+    // (~21 GB) Mode 1 has no operating window on a 30 GB box because
+    // by the time the budget admits full residency the placement
+    // solver picks FullResident anyway. Mode 2 is the production case.
     if expert_streaming {
+        let moe_resident = std::env::var("HYPURA_MOE_RESIDENT")
+            .map(|v| v == "on" || v == "1" || v == "true")
+            .unwrap_or(false);
+        if moe_resident {
+            let moe_bytes: u64 = prefetch_state
+                .expert_layouts
+                .values()
+                .flat_map(|layouts| layouts.iter())
+                .map(|l| l.total_size as u64)
+                .sum();
+
+            // Query the pool that was activated earlier in this function
+            // so we know how many bytes it has already committed. The
+            // outer `memory_budget` was computed before pool activation,
+            // so its `.available` field does NOT include pool bytes.
+            // Without this subtraction, `auto_budget` over-estimates by
+            // ~pool_size (e.g. 5.8 GB on Mixtral 16 GB), causing the
+            // resident-MoE allocation to blow past HYPURA_MEMORY_BUDGET_GB
+            // by that same amount (observed: 20.5 GB RSS on a 16 GB budget).
+            let pool_allocated: u64 = prefetch_state
+                .expert_pool
+                .lock()
+                .expect("expert_pool mutex poisoned during resident-MoE budget check")
+                .as_ref()
+                .map_or(0, |p| p.pool_size as u64);
+            let post_pool_available = memory_budget.available.saturating_sub(pool_allocated);
+
+            // Resident budget = post-pool available memory minus a
+            // 1 GiB safety margin for the kernel page cache and KV
+            // growth during long-context decode. The user can override
+            // with `HYPURA_MOE_RESIDENT_BUDGET_GB` to constrain
+            // residency below the auto-computed cap (useful for A/B
+            // testing different K values for partial residency).
+            let safety_margin: u64 = 1 << 30;
+            let auto_budget: u64 = post_pool_available.saturating_sub(safety_margin);
+            let resident_budget: u64 = std::env::var("HYPURA_MOE_RESIDENT_BUDGET_GB")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|gb| (gb * (1u64 << 30) as f64) as u64)
+                .unwrap_or(auto_budget)
+                .min(moe_bytes);
+            let budget_source = if std::env::var("HYPURA_MOE_RESIDENT_BUDGET_GB").is_ok() {
+                "HYPURA_MOE_RESIDENT_BUDGET_GB override"
+            } else if pool_allocated > 0 {
+                "auto (post-pool available minus 1 GB safety)"
+            } else {
+                "auto (available minus 1 GB safety)"
+            };
+            tracing::info!(
+                "HYPURA_MOE_RESIDENT=on: MoE expert weight {:.1} GB, pre-pool available {:.1} GB, \
+                 pool {:.1} GB, post-pool available {:.1} GB, resident budget {:.1} GB [{}]",
+                moe_bytes as f64 / 1e9,
+                memory_budget.available as f64 / 1e9,
+                pool_allocated as f64 / 1e9,
+                post_pool_available as f64 / 1e9,
+                resident_budget as f64 / 1e9,
+                budget_source,
+            );
+            if resident_budget == 0 {
+                tracing::warn!(
+                    "HYPURA_MOE_RESIDENT=on: resident_budget = 0 \
+                     (pool + overhead consumes all of HYPURA_MEMORY_BUDGET_GB); \
+                     no layers will be made resident. \
+                     Increase HYPURA_MEMORY_BUDGET_GB or set HYPURA_MOE_RESIDENT_BUDGET_GB explicitly."
+                );
+            } else if let Some((base, size, layers, offsets)) =
+                prefetch_state.activate_resident_moe_capped(resident_budget as usize)
+            {
+                let state_mut = unsafe {
+                    &mut *(Arc::as_ptr(&prefetch_state) as *mut PrefetchState)
+                };
+                state_mut.resident_moe_base = base;
+                state_mut.resident_moe_size = size;
+                state_mut.resident_moe_layers = layers;
+                state_mut.resident_moe_offsets = offsets;
+                let total_moe_layers = prefetch_state.expert_layouts.len();
+                tracing::info!(
+                    "HYPURA_MOE_RESIDENT active: {}/{} layers resident ({:.1} GB); \
+                     eval_callback will short-circuit expert loading for them",
+                    state_mut.resident_moe_layers.len(),
+                    total_moe_layers,
+                    size as f64 / 1e9,
+                );
+                // Update memory_budget to reflect the resident-MoE allocation so
+                // any future budget queries (KV reuse sizing, next-session placement)
+                // see the full committed picture and cannot double-book this memory.
+                let _memory_budget = memory_budget.clone().with_resident_moe(size as u64);
+                tracing::debug!(
+                    "Post-resident-MoE budget: {:.1} GB total committed, {:.1} GB available",
+                    _memory_budget.total_committed as f64 / 1e9,
+                    _memory_budget.available as f64 / 1e9,
+                );
+            }
+        }
         prefetch_state.warm_cache_from_coactivation();
     } else if dense_ffn_streaming {
         // Pre-load the first streaming layers' FFN data so the initial eval_callback
@@ -1144,13 +1454,38 @@ pub fn generate_with_nvme_scheduling(
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
-    // Process prompt
+    // Process prompt. E4.0: capture per-batch wall time so we can
+    // distinguish cold-cache first-batch cost from steady-state prefill
+    // and measure the impact of phase-aware MoE optimisations (E4.2 /
+    // E4.4) per batch.
     let prompt_start = Instant::now();
     let prompt_batch = effective_batch as usize;
+    let mut prefill_batch_ms: Vec<f64> =
+        Vec::with_capacity((tokens.len() + prompt_batch - 1) / prompt_batch);
     for chunk in tokens.chunks(prompt_batch) {
+        let batch_start = Instant::now();
         ctx.decode(chunk)?;
+        prefill_batch_ms.push(batch_start.elapsed().as_secs_f64() * 1000.0);
     }
     let prompt_ms = prompt_start.elapsed().as_secs_f64() * 1000.0;
+    // Steady-state prefill tok/s = (tokens from batch 2 onwards) /
+    // (sum of batch_ms from batch 2 onwards). Drops the first batch
+    // which is dominated by cold I/O (typical: 5-10x slower than
+    // page-cache-hit batches that follow).
+    let prefill_tok_per_sec_steady: f64 = if prefill_batch_ms.len() > 1 {
+        let first_chunk = tokens.chunks(prompt_batch).next().map_or(0, |c| c.len());
+        let remaining_tokens = tokens.len().saturating_sub(first_chunk) as f64;
+        let remaining_ms: f64 = prefill_batch_ms[1..].iter().sum();
+        if remaining_ms > 0.0 {
+            remaining_tokens / (remaining_ms / 1000.0)
+        } else {
+            0.0
+        }
+    } else if prompt_ms > 0.0 {
+        tokens.len() as f64 / (prompt_ms / 1000.0)
+    } else {
+        0.0
+    };
 
     // Set KV cache manager position after prompt processing
     if let Some(ref mut kv_mgr) = kv_manager {
@@ -1436,6 +1771,9 @@ pub fn generate_with_nvme_scheduling(
         tok_per_sec_steady: steady_tps,
         warmup_tokens: warmup,
         decode_token_ms: per_token_ms,
+        prefill_batch_ms,
+        tok_per_sec_prefill_steady: prefill_tok_per_sec_steady,
+        kv_reuse_skipped_tokens: 0,
     })
 }
 

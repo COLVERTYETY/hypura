@@ -1,0 +1,1074 @@
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+warning: File "/opt/intel/oneapi/compiler/2026.0/lib/libsycl.so.9.0.0-gdb.py" auto-loading has been declined by your `auto-load safe-path' set to "$debugdir:$datadir/auto-load".
+To enable execution of this file add
+	add-auto-load-safe-path /opt/intel/oneapi/compiler/2026.0/lib/libsycl.so.9.0.0-gdb.py
+line to your configuration file "/home/nstas/.config/gdb/gdbinit".
+To completely disable this security protection add
+	set auto-load safe-path /
+line to your configuration file "/home/nstas/.config/gdb/gdbinit".
+For more information about this security protection see the
+"Auto-loading safe path" section in the GDB manual.  E.g., run from the shell:
+	info "(gdb)Auto-loading safe path"
+2026-05-15T15:33:16.577936Z  WARN hypura: running with Intel-port deviations: IntelDeviations { placement_cost_model: IntelUma, iopool_workers: Some(2), memory_budget_bytes: Some(23622320128), kv_pinning_policy: UpstreamHeuristic, iopool_min_block_size: None, expert_pool_role_admission: false, expert_pool_slots_multiplier: 1.0 }
+[New Thread 0x7fffdf7ff6c0 (LWP 873333)]
+[New Thread 0x7fffdf5fe6c0 (LWP 873334)]
+[New Thread 0x7fffdf3fd6c0 (LWP 873335)]
+[New Thread 0x7fffdf1fc6c0 (LWP 873336)]
+[New Thread 0x7fffdeffb6c0 (LWP 873337)]
+[New Thread 0x7fffdedfa6c0 (LWP 873338)]
+[New Thread 0x7fffdebf96c0 (LWP 873339)]
+[New Thread 0x7fffde9f86c0 (LWP 873340)]
+[New Thread 0x7fffde7f76c0 (LWP 873341)]
+[New Thread 0x7fffde5f66c0 (LWP 873342)]
+[New Thread 0x7fffde3f56c0 (LWP 873343)]
+[New Thread 0x7fffde1f46c0 (LWP 873344)]
+[New Thread 0x7fffddff36c0 (LWP 873345)]
+[New Thread 0x7fffdddf26c0 (LWP 873346)]
+2026-05-15T15:33:16.582529Z  INFO hypura::scheduler::placement: HYPURA_MEMORY_BUDGET_GB active: capping placement RAM at 22.0 GB (real 30.8 GB)
+2026-05-15T15:33:16.582602Z DEBUG hypura::scheduler::placement: try_expert_streaming_assign: non_expert=0.98GB expert=20.02GB unified_limit=19.50GB gpu_bytes=18.50GB
+2026-05-15T15:33:16.582925Z  INFO hypura::scheduler::placement: Expert-streaming: 1.0 GB non-expert resident, 20.0 GB expert on NVMe
+2026-05-15T15:33:16.582928Z  INFO hypura::scheduler::placement: Expert-streaming placement: non-expert tensors on GPU/RAM, experts on NVMe
+  NVMe scheduling: ENABLED (96 tensors on SSD)
+
+Hypura: Loading model
+────────────────────────────────────────────────
+  GPU (SYCL):  1005.3 MB (32 layers, n_gpu_layers=33)
+  NVMe:         20.0 GB (32 layers)
+  Experience:   FAST — suitable for real-time chat
+Loading model...
+
+[New Thread 0x7fffddbf16c0 (LWP 873347)]
+[New Thread 0x7fffdd80f6c0 (LWP 873348)]
+[New Thread 0x7fffdd00e6c0 (LWP 873350)]
+register_backend: registered backend SYCL (1 devices)
+register_device: registered device SYCL0 (Intel(R) Graphics [0x7d41])
+register_backend: registered backend CPU (1 devices)
+register_device: registered device CPU (Intel(R) Core(TM) Ultra 7 265U)
+2026-05-15T15:33:17.108711Z  INFO hypura::compute::inference: NVMe scheduling: 96 tensors on custom buffer type
+llama_model_loader: loaded meta data with 40 key-value pairs and 323 tensors from /home/nstas/.local/hypura-build/models/mixtral.gguf (version GGUF V3 (latest))
+llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+llama_model_loader: - kv   0:                       general.architecture str              = llama
+llama_model_loader: - kv   1:                               general.type str              = model
+llama_model_loader: - kv   2:                               general.name str              = Mistralai Mixtral 8x7B Instruct v0.1
+llama_model_loader: - kv   3:                            general.version str              = v0.1
+llama_model_loader: - kv   4:                           general.finetune str              = Instruct
+llama_model_loader: - kv   5:                           general.basename str              = mistralai-Mixtral
+llama_model_loader: - kv   6:                         general.size_label str              = 8x7B
+llama_model_loader: - kv   7:                            general.license str              = apache-2.0
+llama_model_loader: - kv   8:                   general.base_model.count u32              = 1
+llama_model_loader: - kv   9:                  general.base_model.0.name str              = Mixtral 8x7B v0.1
+llama_model_loader: - kv  10:               general.base_model.0.version str              = v0.1
+llama_model_loader: - kv  11:          general.base_model.0.organization str              = Mistralai
+llama_model_loader: - kv  12:              general.base_model.0.repo_url str              = https://huggingface.co/mistralai/Mixt...
+llama_model_loader: - kv  13:                          general.languages arr[str,5]       = ["fr", "it", "de", "es", "en"]
+llama_model_loader: - kv  14:                          llama.block_count u32              = 32
+llama_model_loader: - kv  15:                       llama.context_length u32              = 32768
+llama_model_loader: - kv  16:                     llama.embedding_length u32              = 4096
+llama_model_loader: - kv  17:                  llama.feed_forward_length u32              = 14336
+llama_model_loader: - kv  18:                 llama.attention.head_count u32              = 32
+llama_model_loader: - kv  19:              llama.attention.head_count_kv u32              = 8
+llama_model_loader: - kv  20:                       llama.rope.freq_base f32              = 1000000.000000
+llama_model_loader: - kv  21:     llama.attention.layer_norm_rms_epsilon f32              = 0.000010
+llama_model_loader: - kv  22:                         llama.expert_count u32              = 8
+llama_model_loader: - kv  23:                    llama.expert_used_count u32              = 2
+llama_model_loader: - kv  24:                          general.file_type u32              = 12
+llama_model_loader: - kv  25:                           llama.vocab_size u32              = 32000
+llama_model_loader: - kv  26:                 llama.rope.dimension_count u32              = 128
+llama_model_loader: - kv  27:                       tokenizer.ggml.model str              = llama
+llama_model_loader: - kv  28:                         tokenizer.ggml.pre str              = default
+llama_model_loader: - kv  29:                      tokenizer.ggml.tokens arr[str,32000]   = ["<unk>", "<s>", "</s>", "<0x00>", "<...
+llama_model_loader: - kv  30:                      tokenizer.ggml.scores arr[f32,32000]   = [-1000.000000, -1000.000000, -1000.00...
+llama_model_loader: - kv  31:                  tokenizer.ggml.token_type arr[i32,32000]   = [3, 3, 3, 6, 6, 6, 6, 6, 6, 6, 6, 6, ...
+llama_model_loader: - kv  32:                tokenizer.ggml.bos_token_id u32              = 1
+llama_model_loader: - kv  33:                tokenizer.ggml.eos_token_id u32              = 2
+llama_model_loader: - kv  34:            tokenizer.ggml.unknown_token_id u32              = 0
+llama_model_loader: - kv  35:               tokenizer.ggml.add_bos_token bool             = true
+llama_model_loader: - kv  36:               tokenizer.ggml.add_eos_token bool             = false
+llama_model_loader: - kv  37:                    tokenizer.chat_template str              = {%- if messages[0]['role'] == 'system...
+llama_model_loader: - kv  38:            tokenizer.ggml.add_space_prefix bool             = false
+llama_model_loader: - kv  39:               general.quantization_version u32              = 2
+llama_model_loader: - type  f32:   97 tensors
+llama_model_loader: - type q8_0:   64 tensors
+llama_model_loader: - type q3_K:   97 tensors
+llama_model_loader: - type q4_K:   30 tensors
+llama_model_loader: - type q5_K:   34 tensors
+llama_model_loader: - type q6_K:    1 tensors
+print_info: file format = GGUF V3 (latest)
+print_info: file type   = Q3_K - Medium
+print_info: file size   = 21.00 GiB (3.86 BPW) 
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+llama_prepare_model_devices: using device SYCL0 (Intel(R) Graphics [0x7d41]) (unknown id) - 29172 MiB free
+init_tokenizer: initializing tokenizer for type 1
+load: 0 unused tokens
+load: control token:      0 '<unk>' is not marked as EOG
+load: control token:      1 '<s>' is not marked as EOG
+load: printing all EOG tokens:
+load:   - 2 ('</s>')
+load: special tokens cache size = 3
+load: token to piece cache size = 0.1637 MB
+print_info: arch                  = llama
+print_info: vocab_only            = 0
+print_info: no_alloc              = 0
+print_info: n_ctx_train           = 32768
+print_info: n_embd                = 4096
+print_info: n_embd_inp            = 4096
+print_info: n_layer               = 32
+print_info: n_head                = 32
+print_info: n_head_kv             = 8
+print_info: n_rot                 = 128
+print_info: n_swa                 = 0
+print_info: is_swa_any            = 0
+print_info: n_embd_head_k         = 128
+print_info: n_embd_head_v         = 128
+print_info: n_gqa                 = 4
+print_info: n_embd_k_gqa          = 1024
+print_info: n_embd_v_gqa          = 1024
+print_info: f_norm_eps            = 0.0e+00
+print_info: f_norm_rms_eps        = 1.0e-05
+print_info: f_clamp_kqv           = 0.0e+00
+print_info: f_max_alibi_bias      = 0.0e+00
+print_info: f_logit_scale         = 0.0e+00
+print_info: f_attn_scale          = 0.0e+00
+print_info: f_attn_value_scale    = 0.0000
+print_info: n_ff                  = 14336
+print_info: n_expert              = 8
+print_info: n_expert_used         = 2
+print_info: n_expert_groups       = 0
+print_info: n_group_used          = 0
+print_info: causal attn           = 1
+print_info: pooling type          = -1
+print_info: rope type             = 0
+print_info: rope scaling          = linear
+print_info: freq_base_train       = 1000000.0
+print_info: freq_scale_train      = 1
+print_info: n_ctx_orig_yarn       = 32768
+print_info: rope_yarn_log_mul     = 0.0000
+print_info: rope_finetuned        = unknown
+print_info: model type            = 8x7B
+print_info: model params          = 46.70 B
+print_info: general.name          = Mistralai Mixtral 8x7B Instruct v0.1
+print_info: vocab type            = SPM
+print_info: n_vocab               = 32000
+print_info: n_merges              = 0
+print_info: BOS token             = 1 '<s>'
+print_info: EOS token             = 2 '</s>'
+print_info: UNK token             = 0 '<unk>'
+print_info: LF token              = 13 '<0x0A>'
+print_info: EOG token             = 2 '</s>'
+print_info: max token length      = 48
+load_tensors: loading model tensors, this can take a while... (mmap = false, direct_io = false)
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+load_tensors: layer   0 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   1 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   2 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   3 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   4 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   5 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   6 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   7 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   8 assigned to device SYCL0, is_swa = 0
+load_tensors: layer   9 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  10 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  11 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  12 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  13 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  14 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  15 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  16 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  17 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  18 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  19 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  20 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  21 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  22 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  23 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  24 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  25 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  26 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  27 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  28 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  29 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  30 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  31 assigned to device SYCL0, is_swa = 0
+load_tensors: layer  32 assigned to device SYCL0, is_swa = 0
+create_tensor: loading tensor token_embd.weight
+create_tensor: loading tensor output_norm.weight
+create_tensor: loading tensor output.weight
+create_tensor: loading tensor blk.0.attn_norm.weight
+create_tensor: loading tensor blk.0.attn_q.weight
+create_tensor: loading tensor blk.0.attn_k.weight
+create_tensor: loading tensor blk.0.attn_v.weight
+create_tensor: loading tensor blk.0.attn_output.weight
+create_tensor: loading tensor blk.0.ffn_norm.weight
+create_tensor: loading tensor blk.0.ffn_gate_inp.weight
+tensor blk.0.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.0.ffn_gate_exps.weight
+tensor blk.0.ffn_down_exps.weight (308 MiB q5_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.0.ffn_down_exps.weight
+tensor blk.0.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.0.ffn_up_exps.weight
+create_tensor: loading tensor blk.1.attn_norm.weight
+create_tensor: loading tensor blk.1.attn_q.weight
+create_tensor: loading tensor blk.1.attn_k.weight
+create_tensor: loading tensor blk.1.attn_v.weight
+create_tensor: loading tensor blk.1.attn_output.weight
+create_tensor: loading tensor blk.1.ffn_norm.weight
+create_tensor: loading tensor blk.1.ffn_gate_inp.weight
+tensor blk.1.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.1.ffn_gate_exps.weight
+tensor blk.1.ffn_down_exps.weight (308 MiB q5_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.1.ffn_down_exps.weight
+tensor blk.1.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.1.ffn_up_exps.weight
+create_tensor: loading tensor blk.2.attn_norm.weight
+create_tensor: loading tensor blk.2.attn_q.weight
+create_tensor: loading tensor blk.2.attn_k.weight
+create_tensor: loading tensor blk.2.attn_v.weight
+create_tensor: loading tensor blk.2.attn_output.weight
+create_tensor: loading tensor blk.2.ffn_norm.weight
+create_tensor: loading tensor blk.2.ffn_gate_inp.weight
+tensor blk.2.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.2.ffn_gate_exps.weight
+tensor blk.2.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.2.ffn_down_exps.weight
+tensor blk.2.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.2.ffn_up_exps.weight
+create_tensor: loading tensor blk.3.attn_norm.weight
+create_tensor: loading tensor blk.3.attn_q.weight
+create_tensor: loading tensor blk.3.attn_k.weight
+create_tensor: loading tensor blk.3.attn_v.weight
+create_tensor: loading tensor blk.3.attn_output.weight
+create_tensor: loading tensor blk.3.ffn_norm.weight
+create_tensor: loading tensor blk.3.ffn_gate_inp.weight
+tensor blk.3.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.3.ffn_gate_exps.weight
+tensor blk.3.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.3.ffn_down_exps.weight
+tensor blk.3.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.3.ffn_up_exps.weight
+create_tensor: loading tensor blk.4.attn_norm.weight
+create_tensor: loading tensor blk.4.attn_q.weight
+create_tensor: loading tensor blk.4.attn_k.weight
+create_tensor: loading tensor blk.4.attn_v.weight
+create_tensor: loading tensor blk.4.attn_output.weight
+create_tensor: loading tensor blk.4.ffn_norm.weight
+create_tensor: loading tensor blk.4.ffn_gate_inp.weight
+tensor blk.4.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.4.ffn_gate_exps.weight
+tensor blk.4.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.4.ffn_down_exps.weight
+tensor blk.4.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.4.ffn_up_exps.weight
+create_tensor: loading tensor blk.5.attn_norm.weight
+create_tensor: loading tensor blk.5.attn_q.weight
+create_tensor: loading tensor blk.5.attn_k.weight
+create_tensor: loading tensor blk.5.attn_v.weight
+create_tensor: loading tensor blk.5.attn_output.weight
+create_tensor: loading tensor blk.5.ffn_norm.weight
+create_tensor: loading tensor blk.5.ffn_gate_inp.weight
+tensor blk.5.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.5.ffn_gate_exps.weight
+tensor blk.5.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.5.ffn_down_exps.weight
+tensor blk.5.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.5.ffn_up_exps.weight
+create_tensor: loading tensor blk.6.attn_norm.weight
+create_tensor: loading tensor blk.6.attn_q.weight
+create_tensor: loading tensor blk.6.attn_k.weight
+create_tensor: loading tensor blk.6.attn_v.weight
+create_tensor: loading tensor blk.6.attn_output.weight
+create_tensor: loading tensor blk.6.ffn_norm.weight
+create_tensor: loading tensor blk.6.ffn_gate_inp.weight
+tensor blk.6.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.6.ffn_gate_exps.weight
+tensor blk.6.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.6.ffn_down_exps.weight
+tensor blk.6.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.6.ffn_up_exps.weight
+create_tensor: loading tensor blk.7.attn_norm.weight
+create_tensor: loading tensor blk.7.attn_q.weight
+create_tensor: loading tensor blk.7.attn_k.weight
+create_tensor: loading tensor blk.7.attn_v.weight
+create_tensor: loading tensor blk.7.attn_output.weight
+create_tensor: loading tensor blk.7.ffn_norm.weight
+create_tensor: loading tensor blk.7.ffn_gate_inp.weight
+tensor blk.7.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.7.ffn_gate_exps.weight
+tensor blk.7.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.7.ffn_down_exps.weight
+tensor blk.7.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.7.ffn_up_exps.weight
+create_tensor: loading tensor blk.8.attn_norm.weight
+create_tensor: loading tensor blk.8.attn_q.weight
+create_tensor: loading tensor blk.8.attn_k.weight
+create_tensor: loading tensor blk.8.attn_v.weight
+create_tensor: loading tensor blk.8.attn_output.weight
+create_tensor: loading tensor blk.8.ffn_norm.weight
+create_tensor: loading tensor blk.8.ffn_gate_inp.weight
+tensor blk.8.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.8.ffn_gate_exps.weight
+tensor blk.8.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.8.ffn_down_exps.weight
+tensor blk.8.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.8.ffn_up_exps.weight
+create_tensor: loading tensor blk.9.attn_norm.weight
+create_tensor: loading tensor blk.9.attn_q.weight
+create_tensor: loading tensor blk.9.attn_k.weight
+create_tensor: loading tensor blk.9.attn_v.weight
+create_tensor: loading tensor blk.9.attn_output.weight
+create_tensor: loading tensor blk.9.ffn_norm.weight
+create_tensor: loading tensor blk.9.ffn_gate_inp.weight
+tensor blk.9.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.9.ffn_gate_exps.weight
+tensor blk.9.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.9.ffn_down_exps.weight
+tensor blk.9.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.9.ffn_up_exps.weight
+create_tensor: loading tensor blk.10.attn_norm.weight
+create_tensor: loading tensor blk.10.attn_q.weight
+create_tensor: loading tensor blk.10.attn_k.weight
+create_tensor: loading tensor blk.10.attn_v.weight
+create_tensor: loading tensor blk.10.attn_output.weight
+create_tensor: loading tensor blk.10.ffn_norm.weight
+create_tensor: loading tensor blk.10.ffn_gate_inp.weight
+tensor blk.10.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.10.ffn_gate_exps.weight
+tensor blk.10.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.10.ffn_down_exps.weight
+tensor blk.10.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.10.ffn_up_exps.weight
+create_tensor: loading tensor blk.11.attn_norm.weight
+create_tensor: loading tensor blk.11.attn_q.weight
+create_tensor: loading tensor blk.11.attn_k.weight
+create_tensor: loading tensor blk.11.attn_v.weight
+create_tensor: loading tensor blk.11.attn_output.weight
+create_tensor: loading tensor blk.11.ffn_norm.weight
+create_tensor: loading tensor blk.11.ffn_gate_inp.weight
+tensor blk.11.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.11.ffn_gate_exps.weight
+tensor blk.11.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.11.ffn_down_exps.weight
+tensor blk.11.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.11.ffn_up_exps.weight
+create_tensor: loading tensor blk.12.attn_norm.weight
+create_tensor: loading tensor blk.12.attn_q.weight
+create_tensor: loading tensor blk.12.attn_k.weight
+create_tensor: loading tensor blk.12.attn_v.weight
+create_tensor: loading tensor blk.12.attn_output.weight
+create_tensor: loading tensor blk.12.ffn_norm.weight
+create_tensor: loading tensor blk.12.ffn_gate_inp.weight
+tensor blk.12.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.12.ffn_gate_exps.weight
+tensor blk.12.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.12.ffn_down_exps.weight
+tensor blk.12.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.12.ffn_up_exps.weight
+create_tensor: loading tensor blk.13.attn_norm.weight
+create_tensor: loading tensor blk.13.attn_q.weight
+create_tensor: loading tensor blk.13.attn_k.weight
+create_tensor: loading tensor blk.13.attn_v.weight
+create_tensor: loading tensor blk.13.attn_output.weight
+create_tensor: loading tensor blk.13.ffn_norm.weight
+create_tensor: loading tensor blk.13.ffn_gate_inp.weight
+tensor blk.13.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.13.ffn_gate_exps.weight
+tensor blk.13.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.13.ffn_down_exps.weight
+tensor blk.13.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.13.ffn_up_exps.weight
+create_tensor: loading tensor blk.14.attn_norm.weight
+create_tensor: loading tensor blk.14.attn_q.weight
+create_tensor: loading tensor blk.14.attn_k.weight
+create_tensor: loading tensor blk.14.attn_v.weight
+create_tensor: loading tensor blk.14.attn_output.weight
+create_tensor: loading tensor blk.14.ffn_norm.weight
+create_tensor: loading tensor blk.14.ffn_gate_inp.weight
+tensor blk.14.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.14.ffn_gate_exps.weight
+tensor blk.14.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.14.ffn_down_exps.weight
+tensor blk.14.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.14.ffn_up_exps.weight
+create_tensor: loading tensor blk.15.attn_norm.weight
+create_tensor: loading tensor blk.15.attn_q.weight
+create_tensor: loading tensor blk.15.attn_k.weight
+create_tensor: loading tensor blk.15.attn_v.weight
+create_tensor: loading tensor blk.15.attn_output.weight
+create_tensor: loading tensor blk.15.ffn_norm.weight
+create_tensor: loading tensor blk.15.ffn_gate_inp.weight
+tensor blk.15.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.15.ffn_gate_exps.weight
+tensor blk.15.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.15.ffn_down_exps.weight
+tensor blk.15.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.15.ffn_up_exps.weight
+create_tensor: loading tensor blk.16.attn_norm.weight
+create_tensor: loading tensor blk.16.attn_q.weight
+create_tensor: loading tensor blk.16.attn_k.weight
+create_tensor: loading tensor blk.16.attn_v.weight
+create_tensor: loading tensor blk.16.attn_output.weight
+create_tensor: loading tensor blk.16.ffn_norm.weight
+create_tensor: loading tensor blk.16.ffn_gate_inp.weight
+tensor blk.16.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.16.ffn_gate_exps.weight
+tensor blk.16.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.16.ffn_down_exps.weight
+tensor blk.16.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.16.ffn_up_exps.weight
+create_tensor: loading tensor blk.17.attn_norm.weight
+create_tensor: loading tensor blk.17.attn_q.weight
+create_tensor: loading tensor blk.17.attn_k.weight
+create_tensor: loading tensor blk.17.attn_v.weight
+create_tensor: loading tensor blk.17.attn_output.weight
+create_tensor: loading tensor blk.17.ffn_norm.weight
+create_tensor: loading tensor blk.17.ffn_gate_inp.weight
+tensor blk.17.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.17.ffn_gate_exps.weight
+tensor blk.17.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.17.ffn_down_exps.weight
+tensor blk.17.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.17.ffn_up_exps.weight
+create_tensor: loading tensor blk.18.attn_norm.weight
+create_tensor: loading tensor blk.18.attn_q.weight
+create_tensor: loading tensor blk.18.attn_k.weight
+create_tensor: loading tensor blk.18.attn_v.weight
+create_tensor: loading tensor blk.18.attn_output.weight
+create_tensor: loading tensor blk.18.ffn_norm.weight
+create_tensor: loading tensor blk.18.ffn_gate_inp.weight
+tensor blk.18.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.18.ffn_gate_exps.weight
+tensor blk.18.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.18.ffn_down_exps.weight
+tensor blk.18.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.18.ffn_up_exps.weight
+create_tensor: loading tensor blk.19.attn_norm.weight
+create_tensor: loading tensor blk.19.attn_q.weight
+create_tensor: loading tensor blk.19.attn_k.weight
+create_tensor: loading tensor blk.19.attn_v.weight
+create_tensor: loading tensor blk.19.attn_output.weight
+create_tensor: loading tensor blk.19.ffn_norm.weight
+create_tensor: loading tensor blk.19.ffn_gate_inp.weight
+tensor blk.19.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.19.ffn_gate_exps.weight
+tensor blk.19.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.19.ffn_down_exps.weight
+tensor blk.19.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.19.ffn_up_exps.weight
+create_tensor: loading tensor blk.20.attn_norm.weight
+create_tensor: loading tensor blk.20.attn_q.weight
+create_tensor: loading tensor blk.20.attn_k.weight
+create_tensor: loading tensor blk.20.attn_v.weight
+create_tensor: loading tensor blk.20.attn_output.weight
+create_tensor: loading tensor blk.20.ffn_norm.weight
+create_tensor: loading tensor blk.20.ffn_gate_inp.weight
+tensor blk.20.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.20.ffn_gate_exps.weight
+tensor blk.20.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.20.ffn_down_exps.weight
+tensor blk.20.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.20.ffn_up_exps.weight
+create_tensor: loading tensor blk.21.attn_norm.weight
+create_tensor: loading tensor blk.21.attn_q.weight
+create_tensor: loading tensor blk.21.attn_k.weight
+create_tensor: loading tensor blk.21.attn_v.weight
+create_tensor: loading tensor blk.21.attn_output.weight
+create_tensor: loading tensor blk.21.ffn_norm.weight
+create_tensor: loading tensor blk.21.ffn_gate_inp.weight
+tensor blk.21.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.21.ffn_gate_exps.weight
+tensor blk.21.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.21.ffn_down_exps.weight
+tensor blk.21.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.21.ffn_up_exps.weight
+create_tensor: loading tensor blk.22.attn_norm.weight
+create_tensor: loading tensor blk.22.attn_q.weight
+create_tensor: loading tensor blk.22.attn_k.weight
+create_tensor: loading tensor blk.22.attn_v.weight
+create_tensor: loading tensor blk.22.attn_output.weight
+create_tensor: loading tensor blk.22.ffn_norm.weight
+create_tensor: loading tensor blk.22.ffn_gate_inp.weight
+tensor blk.22.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.22.ffn_gate_exps.weight
+tensor blk.22.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.22.ffn_down_exps.weight
+tensor blk.22.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.22.ffn_up_exps.weight
+create_tensor: loading tensor blk.23.attn_norm.weight
+create_tensor: loading tensor blk.23.attn_q.weight
+create_tensor: loading tensor blk.23.attn_k.weight
+create_tensor: loading tensor blk.23.attn_v.weight
+create_tensor: loading tensor blk.23.attn_output.weight
+create_tensor: loading tensor blk.23.ffn_norm.weight
+create_tensor: loading tensor blk.23.ffn_gate_inp.weight
+tensor blk.23.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.23.ffn_gate_exps.weight
+tensor blk.23.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.23.ffn_down_exps.weight
+tensor blk.23.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.23.ffn_up_exps.weight
+create_tensor: loading tensor blk.24.attn_norm.weight
+create_tensor: loading tensor blk.24.attn_q.weight
+create_tensor: loading tensor blk.24.attn_k.weight
+create_tensor: loading tensor blk.24.attn_v.weight
+create_tensor: loading tensor blk.24.attn_output.weight
+create_tensor: loading tensor blk.24.ffn_norm.weight
+create_tensor: loading tensor blk.24.ffn_gate_inp.weight
+tensor blk.24.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.24.ffn_gate_exps.weight
+tensor blk.24.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.24.ffn_down_exps.weight
+tensor blk.24.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.24.ffn_up_exps.weight
+create_tensor: loading tensor blk.25.attn_norm.weight
+create_tensor: loading tensor blk.25.attn_q.weight
+create_tensor: loading tensor blk.25.attn_k.weight
+create_tensor: loading tensor blk.25.attn_v.weight
+create_tensor: loading tensor blk.25.attn_output.weight
+create_tensor: loading tensor blk.25.ffn_norm.weight
+create_tensor: loading tensor blk.25.ffn_gate_inp.weight
+tensor blk.25.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.25.ffn_gate_exps.weight
+tensor blk.25.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.25.ffn_down_exps.weight
+tensor blk.25.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.25.ffn_up_exps.weight
+create_tensor: loading tensor blk.26.attn_norm.weight
+create_tensor: loading tensor blk.26.attn_q.weight
+create_tensor: loading tensor blk.26.attn_k.weight
+create_tensor: loading tensor blk.26.attn_v.weight
+create_tensor: loading tensor blk.26.attn_output.weight
+create_tensor: loading tensor blk.26.ffn_norm.weight
+create_tensor: loading tensor blk.26.ffn_gate_inp.weight
+tensor blk.26.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.26.ffn_gate_exps.weight
+tensor blk.26.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.26.ffn_down_exps.weight
+tensor blk.26.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.26.ffn_up_exps.weight
+create_tensor: loading tensor blk.27.attn_norm.weight
+create_tensor: loading tensor blk.27.attn_q.weight
+create_tensor: loading tensor blk.27.attn_k.weight
+create_tensor: loading tensor blk.27.attn_v.weight
+create_tensor: loading tensor blk.27.attn_output.weight
+create_tensor: loading tensor blk.27.ffn_norm.weight
+create_tensor: loading tensor blk.27.ffn_gate_inp.weight
+tensor blk.27.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.27.ffn_gate_exps.weight
+tensor blk.27.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.27.ffn_down_exps.weight
+tensor blk.27.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.27.ffn_up_exps.weight
+create_tensor: loading tensor blk.28.attn_norm.weight
+create_tensor: loading tensor blk.28.attn_q.weight
+create_tensor: loading tensor blk.28.attn_k.weight
+create_tensor: loading tensor blk.28.attn_v.weight
+create_tensor: loading tensor blk.28.attn_output.weight
+create_tensor: loading tensor blk.28.ffn_norm.weight
+create_tensor: loading tensor blk.28.ffn_gate_inp.weight
+tensor blk.28.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.28.ffn_gate_exps.weight
+tensor blk.28.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.28.ffn_down_exps.weight
+tensor blk.28.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.28.ffn_up_exps.weight
+create_tensor: loading tensor blk.29.attn_norm.weight
+create_tensor: loading tensor blk.29.attn_q.weight
+create_tensor: loading tensor blk.29.attn_k.weight
+create_tensor: loading tensor blk.29.attn_v.weight
+create_tensor: loading tensor blk.29.attn_output.weight
+create_tensor: loading tensor blk.29.ffn_norm.weight
+create_tensor: loading tensor blk.29.ffn_gate_inp.weight
+tensor blk.29.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.29.ffn_gate_exps.weight
+tensor blk.29.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.29.ffn_down_exps.weight
+tensor blk.29.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.29.ffn_up_exps.weight
+create_tensor: loading tensor blk.30.attn_norm.weight
+create_tensor: loading tensor blk.30.attn_q.weight
+create_tensor: loading tensor blk.30.attn_k.weight
+create_tensor: loading tensor blk.30.attn_v.weight
+create_tensor: loading tensor blk.30.attn_output.weight
+create_tensor: loading tensor blk.30.ffn_norm.weight
+create_tensor: loading tensor blk.30.ffn_gate_inp.weight
+tensor blk.30.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.30.ffn_gate_exps.weight
+tensor blk.30.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.30.ffn_down_exps.weight
+tensor blk.30.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.30.ffn_up_exps.weight
+create_tensor: loading tensor blk.31.attn_norm.weight
+create_tensor: loading tensor blk.31.attn_q.weight
+create_tensor: loading tensor blk.31.attn_k.weight
+create_tensor: loading tensor blk.31.attn_v.weight
+create_tensor: loading tensor blk.31.attn_output.weight
+create_tensor: loading tensor blk.31.ffn_norm.weight
+create_tensor: loading tensor blk.31.ffn_gate_inp.weight
+tensor blk.31.ffn_gate_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.31.ffn_gate_exps.weight
+tensor blk.31.ffn_down_exps.weight (252 MiB q4_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.31.ffn_down_exps.weight
+tensor blk.31.ffn_up_exps.weight (192 MiB q3_K) buffer type overridden to Hypura_NVMe
+create_tensor: loading tensor blk.31.ffn_up_exps.weight
+done_getting_tensors: tensor 'token_embd.weight' (q3_K) (and 96 others) cannot be used with preferred buffer type SYCL_Host, using CPU instead
+get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+load_tensors: offloading output layer to GPU
+load_tensors: offloading 31 repeating layers to GPU
+load_tensors: offloaded 33/33 layers to GPU
+load_tensors:          CPU model buffer size =    53.71 MiB
+load_tensors:  Hypura_NVMe model buffer size = 20496.00 MiB
+load_tensors:        SYCL0 model buffer size =   951.55 MiB
+load_all_data: no device found for buffer type CPU for async uploads
+load_all_data: no device found for buffer type Hypura_NVMe for async uploads
+.........................................................................................get_memory_info: [warning] ext_intel_free_memory is not supported (export/set ZES_ENABLE_SYSMAN=1 to support), use total memory as free memory
+Build with Macros:
+  GGML_SYCL_FORCE_MMQ: no
+  GGML_SYCL_F16: yes
+  GGML_SYCL_GRAPH: yes
+  GGML_SYCL_DNNL: yes
+  GGML_SYCL_SUPPORT_LEVEL_ZERO: yes
+Running with Environment Variables:
+  GGML_SYCL_DEBUG: 0
+  GGML_SYCL_DISABLE_OPT: 0
+  GGML_SYCL_DISABLE_GRAPH: 1
+  GGML_SYCL_ENABLE_LEVEL_ZERO: 1
+  GGML_SYCL_DISABLE_DNN: 0
+  GGML_SYCL_PRIORITIZE_DMMV: 0
+  GGML_SYCL_ENABLE_FLASH_ATTN: 0
+Found 1 SYCL devices:
+|  |                   |                                       |       |Max    |        |Max  |Global |                     |
+|  |                   |                                       |       |compute|Max work|sub  |mem    |                     |
+|ID|        Device Type|                                   Name|Version|units  |group   |group|size   |       Driver version|
+|--|-------------------|---------------------------------------|-------|-------|--------|-----|-------|---------------------|
+| 0| [level_zero:gpu:0]|                Intel Graphics [0x7d41]|  12.70|     64|    1024|   32| 30589M|         1.3.29735+27|
+SYCL Optimization Feature:
+|ID|        Device Type|Reorder|
+|--|-------------------|-------|
+| 0| [level_zero:gpu:0]|      Y|
+load_all_data: using async uploads for device SYCL0, buffer type SYCL0, backend SYCL0
+......
+2026-05-15T15:33:30.805535Z  INFO hypura::compute::nvme_backend: MoE expert layouts: 96 fused tensors across 32 layers (8 experts, 2 used/token)
+2026-05-15T15:33:30.808267Z  INFO hypura::compute::nvme_backend: Loaded co-activation data from /home/nstas/.hypura/coactivation/mixtral.json
+2026-05-15T15:33:30.808775Z  INFO hypura::compute::inference: NVMe streaming mode: 20.02 GB NVMe spill, est. committed 23.1 GB + 20.0 GB NVMe > 26.8 GB limit
+2026-05-15T15:33:30.808874Z  INFO hypura::compute::inference: Memory budget: 5.3 GB committed (1.1 GPU + 0.5 KV + 0.5 Metal + 3.2 OS), 27.7 GB available
+2026-05-15T15:33:30.808935Z  INFO hypura::compute::nvme_backend: Expert pool: 18 slots × 323.0 MB = 5813.3 MB total
+2026-05-15T15:33:31.414244Z  INFO hypura::compute::nvme_backend: Released loading buffer, pool active
+2026-05-15T15:33:31.414282Z  INFO hypura::compute::inference: Expert-streaming mode: 20.02 GB expert tensors on NVMe, 5813 MB pool (18 slots), 21.9 GB available
+2026-05-15T15:33:31.485685Z  INFO hypura::compute::nvme_backend::iopool: I/O pool started: 1 workers
+[New Thread 0x7fffdc6136c0 (LWP 873619)]
+2026-05-15T15:33:31.485732Z  INFO hypura::compute::inference: Prefetch state: 96 tensors across 32 layers
+llama_context: constructing llama_context
+llama_context: n_seq_max     = 1
+llama_context: n_ctx         = 4096
+llama_context: n_ctx_seq     = 4096
+llama_context: n_batch       = 512
+llama_context: n_ubatch      = 512
+llama_context: causal_attn   = 1
+llama_context: flash_attn    = auto
+llama_context: kv_unified    = false
+llama_context: freq_base     = 1000000.0
+llama_context: freq_scale    = 1
+llama_context: n_ctx_seq (4096) < n_ctx_train (32768) -- the full capacity of the model will not be utilized
+set_abort_callback: call
+llama_context:  SYCL_Host  output buffer size =     0.12 MiB
+llama_kv_cache: layer   0: dev = SYCL0
+llama_kv_cache: layer   1: dev = SYCL0
+llama_kv_cache: layer   2: dev = SYCL0
+llama_kv_cache: layer   3: dev = SYCL0
+llama_kv_cache: layer   4: dev = SYCL0
+llama_kv_cache: layer   5: dev = SYCL0
+llama_kv_cache: layer   6: dev = SYCL0
+llama_kv_cache: layer   7: dev = SYCL0
+llama_kv_cache: layer   8: dev = SYCL0
+llama_kv_cache: layer   9: dev = SYCL0
+llama_kv_cache: layer  10: dev = SYCL0
+llama_kv_cache: layer  11: dev = SYCL0
+llama_kv_cache: layer  12: dev = SYCL0
+llama_kv_cache: layer  13: dev = SYCL0
+llama_kv_cache: layer  14: dev = SYCL0
+llama_kv_cache: layer  15: dev = SYCL0
+llama_kv_cache: layer  16: dev = SYCL0
+llama_kv_cache: layer  17: dev = SYCL0
+llama_kv_cache: layer  18: dev = SYCL0
+llama_kv_cache: layer  19: dev = SYCL0
+llama_kv_cache: layer  20: dev = SYCL0
+llama_kv_cache: layer  21: dev = SYCL0
+llama_kv_cache: layer  22: dev = SYCL0
+llama_kv_cache: layer  23: dev = SYCL0
+llama_kv_cache: layer  24: dev = SYCL0
+llama_kv_cache: layer  25: dev = SYCL0
+llama_kv_cache: layer  26: dev = SYCL0
+llama_kv_cache: layer  27: dev = SYCL0
+llama_kv_cache: layer  28: dev = SYCL0
+llama_kv_cache: layer  29: dev = SYCL0
+llama_kv_cache: layer  30: dev = SYCL0
+llama_kv_cache: layer  31: dev = SYCL0
+llama_kv_cache:      SYCL0 KV buffer size =   512.00 MiB
+llama_kv_cache: size =  512.00 MiB (  4096 cells,  32 layers,  1/1 seqs), K (f16):  256.00 MiB, V (f16):  256.00 MiB
+llama_kv_cache: attn_rot_k = 0, n_embd_head_k_all = 128
+llama_kv_cache: attn_rot_v = 0, n_embd_head_k_all = 128
+llama_context: enumerating backends
+llama_context: backend_ptrs.size() = 2
+sched_reserve: reserving ...
+sched_reserve: max_nodes = 2584
+sched_reserve: reserving full memory module
+sched_reserve: worst-case: n_tokens = 512, n_seqs = 1, n_outputs = 1
+graph_reserve: reserving a graph for ubatch with n_tokens =    1, n_seqs =  1, n_outputs =    1
+sched_reserve: layer 0 is assigned to device SYCL0 but the Flash Attention tensor is assigned to device CPU (usually due to missing support)
+sched_reserve: Flash Attention was auto, set to disabled
+sched_reserve: resolving fused Gated Delta Net support:
+graph_reserve: reserving a graph for ubatch with n_tokens =    1, n_seqs =  1, n_outputs =    1
+sched_reserve: fused Gated Delta Net (autoregressive) enabled
+graph_reserve: reserving a graph for ubatch with n_tokens =   16, n_seqs =  1, n_outputs =   16
+sched_reserve: fused Gated Delta Net (chunked) enabled
+graph_reserve: reserving a graph for ubatch with n_tokens =  512, n_seqs =  1, n_outputs =  512
+graph_reserve: reserving a graph for ubatch with n_tokens =    1, n_seqs =  1, n_outputs =    1
+graph_reserve: reserving a graph for ubatch with n_tokens =  512, n_seqs =  1, n_outputs =  512
+sched_reserve:      SYCL0 compute buffer size =   296.01 MiB
+sched_reserve:  SYCL_Host compute buffer size =   184.03 MiB
+sched_reserve: graph nodes  = 1670
+sched_reserve: graph splits = 66
+sched_reserve: reserve took 5.56 ms, sched copies = 1
+2026-05-15T15:33:31.578603Z  INFO hypura::compute::nvme_backend: Cache warming disabled (default off; set HYPURA_CACHE_WARMING=on to re-enable)
+
+Thread 16 "tokio-rt-worker" received signal SIGSEGV, Segmentation fault.
+[Switching to Thread 0x7fffddbf16c0 (LWP 873347)]
+0x000055555586a4e9 in hypura::compute::nvme_backend::intercept_router_output ()
+
+Thread 19 (Thread 0x7fffdc6136c0 (LWP 873619) "hypura-io-0"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d3ebe6 in <std::thread::thread::Thread>::park ()
+#2  0x00005555558dc866 in std::sync::mpmc::list::Channel<T>::recv::{{closure}} ()
+#3  0x00005555558dc304 in std::sync::mpmc::list::Channel<T>::recv ()
+#4  0x0000555555922f2d in std::sys::backtrace::__rust_begin_short_backtrace ()
+#5  0x00005555559257de in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#6  0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#7  0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#8  0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 18 (Thread 0x7fffdd00e6c0 (LWP 873350) "tokio-rt-worker"):
+#0  0x00007ffff1298d71 in __futex_abstimed_wait_common64 (private=32767, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7fffa656e9a0) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=32767, abstime=0x0, clockid=0, expected=0, futex_word=0x7fffa656e9a0) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x7fffa656e9a0, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x00007ffff129b7ed in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x7fffa656e950, cond=0x7fffa656e978) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x7fffa656e978, mutex=0x7fffa656e950) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007fff9cffd1ae in ?? () from /usr/lib/x86_64-linux-gnu/intel-opencl/libigdrcl.so
+#6  0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#7  0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 17 (Thread 0x7fffdd80f6c0 (LWP 873348) "tokio-rt-worker"):
+#0  0x00007ffff1298d71 in __futex_abstimed_wait_common64 (private=32767, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7fffa5558640) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=32767, abstime=0x0, clockid=0, expected=0, futex_word=0x7fffa5558640) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x7fffa5558640, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x00007ffff129b7ed in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x7fffa55585f0, cond=0x7fffa5558618) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x7fffa5558618, mutex=0x7fffa55585f0) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007fff9e723f9e in ?? () from /lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#7  0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 16 (Thread 0x7fffddbf16c0 (LWP 873347) "tokio-rt-worker"):
+#0  0x000055555586a4e9 in hypura::compute::nvme_backend::intercept_router_output ()
+#1  0x000055555586034b in hypura::compute::nvme_backend::eval_callback ()
+#2  0x00007ffff7f1b897 in ggml_backend_sched_graph_compute_async () from /home/nstas/Documents/ai/localframework/hypura/target/release/build/hypura-sys-77e8b4e2fb7449dd/out/lib/libggml-base.so.0
+#3  0x00007ffff7cabe01 in llama_context::graph_compute(ggml_cgraph*, bool) () from /home/nstas/Documents/ai/localframework/hypura/target/release/build/hypura-sys-77e8b4e2fb7449dd/out/lib/libllama.so.0
+#4  0x00007ffff7cab8e7 in llama_context::process_ubatch(llama_ubatch const&, llm_graph_type, llama_memory_context_i*, ggml_status&) () from /home/nstas/Documents/ai/localframework/hypura/target/release/build/hypura-sys-77e8b4e2fb7449dd/out/lib/libllama.so.0
+#5  0x00007ffff7cadbfe in llama_context::decode(llama_batch const&) () from /home/nstas/Documents/ai/localframework/hypura/target/release/build/hypura-sys-77e8b4e2fb7449dd/out/lib/libllama.so.0
+#6  0x00007ffff7cb31eb in llama_decode () from /home/nstas/Documents/ai/localframework/hypura/target/release/build/hypura-sys-77e8b4e2fb7449dd/out/lib/libllama.so.0
+#7  0x00005555558e6c9f in hypura::compute::inference::generate_with_nvme_scheduling ()
+#8  0x0000555555753927 in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x00005555557096d2 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x00005555556fabf8 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 15 (Thread 0x7fffdddf26c0 (LWP 873346) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 14 (Thread 0x7fffddff36c0 (LWP 873345) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 13 (Thread 0x7fffde1f46c0 (LWP 873344) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 12 (Thread 0x7fffde3f56c0 (LWP 873343) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 11 (Thread 0x7fffde5f66c0 (LWP 873342) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 10 (Thread 0x7fffde7f76c0 (LWP 873341) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 9 (Thread 0x7fffde9f86c0 (LWP 873340) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 8 (Thread 0x7fffdebf96c0 (LWP 873339) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 7 (Thread 0x7fffdedfa6c0 (LWP 873338) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 6 (Thread 0x7fffdeffb6c0 (LWP 873337) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 5 (Thread 0x7fffdf1fc6c0 (LWP 873336) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 4 (Thread 0x7fffdf3fd6c0 (LWP 873335) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 3 (Thread 0x7fffdf5fe6c0 (LWP 873334) "tokio-rt-worker"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555d054ee in tokio::runtime::scheduler::multi_thread::park::Inner::park_condvar ()
+#3  0x0000555555cfa58f in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#4  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#5  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#6  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#7  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#8  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#9  0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#10 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#11 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#12 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#13 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#14 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#15 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#16 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 2 (Thread 0x7fffdf7ff6c0 (LWP 873333) "tokio-rt-worker"):
+#0  0x00007ffff132a072 in epoll_wait (epfd=5, events=0x555556994ae0, maxevents=1024, timeout=-1) at ../sysdeps/unix/sysv/linux/epoll_wait.c:30
+#1  0x0000555555d1678b in mio::poll::Poll::poll ()
+#2  0x0000555555d08cbf in tokio::runtime::io::driver::Driver::turn ()
+#3  0x0000555555d0050d in tokio::runtime::time::Driver::park_internal ()
+#4  0x0000555555cfa528 in tokio::runtime::scheduler::multi_thread::worker::Context::park_internal ()
+#5  0x0000555555cfb407 in tokio::runtime::scheduler::multi_thread::worker::Context::run ()
+#6  0x0000555555d0fe16 in tokio::runtime::context::scoped::Scoped<T>::set ()
+#7  0x0000555555d100df in tokio::runtime::context::runtime::enter_runtime ()
+#8  0x0000555555cf8fbd in tokio::runtime::scheduler::multi_thread::worker::run ()
+#9  0x0000555555cf73fd in <tokio::runtime::blocking::task::BlockingTask<T> as core::future::future::Future>::poll ()
+#10 0x0000555555d113f5 in tokio::runtime::task::core::Core<T,S>::poll ()
+#11 0x0000555555cf3531 in tokio::runtime::task::harness::Harness<T,S>::poll ()
+#12 0x0000555555d0b8bb in tokio::runtime::blocking::pool::Inner::run ()
+#13 0x0000555555d032e3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#14 0x0000555555d0cc82 in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#15 0x0000555555d4f69f in <std::sys::thread::unix::Thread>::new::thread_start ()
+#16 0x00007ffff129caa4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#17 0x00007ffff1329c6c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 1 (Thread 0x7ffff1eb0580 (LWP 873330) "hypura"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x0000555555d18dc9 in parking_lot::condvar::Condvar::wait_until_internal ()
+#2  0x0000555555cfffee in tokio::runtime::park::Inner::park ()
+#3  0x000055555577e024 in tokio::runtime::park::CachedParkThread::block_on ()
+#4  0x000055555573a2d2 in tokio::runtime::runtime::Runtime::block_on ()
+#5  0x000055555574fc65 in hypura::cli::run::run ()
+#6  0x0000555555776920 in hypura::main ()
+#7  0x0000555555741083 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#8  0x000055555577863d in std::rt::lang_start::{{closure}} ()
+#9  0x0000555555d46494 in std::rt::lang_start_internal ()
+#10 0x0000555555778605 in main ()

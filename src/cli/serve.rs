@@ -91,10 +91,21 @@ async fn run_async(model_path: &str, host: &str, port: u16, context: u32) -> any
     let bind_addr = format!("{host}:{port}");
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
 
+    let kv_reuse_enabled = std::env::var("HYPURA_KV_REUSE")
+        .map(|v| v == "on" || v == "1" || v == "true")
+        .unwrap_or(false);
+
     println!();
     println!("Hypura serving {model_name}");
-    println!("  Endpoint: http://{bind_addr}");
-    println!("  Ollama-compatible API: /api/generate, /api/chat, /api/tags");
+    println!("  Endpoint:   http://{bind_addr}");
+    println!("  API:        /api/generate  /api/chat  /api/tags  (Ollama-compatible)");
+    println!("  Context:    {context} tokens");
+    println!("  KV reuse:   {} (HYPURA_KV_REUSE={})",
+        if kv_reuse_enabled { "ON  — warm turns skip prefill" } else { "off (set HYPURA_KV_REUSE=on to enable)" },
+        if kv_reuse_enabled { "on" } else { "off" },
+    );
+    println!();
+    println!("  For opencode: set baseURL=http://{bind_addr}/v1 in ~/.config/opencode/opencode.jsonc");
     println!();
 
     axum::serve(listener, app).await?;

@@ -1,0 +1,38 @@
+# ASAN / LSAN suppressions for hypura under HYPURA_ASAN=1.
+#
+# These libraries ship pre-built without sanitizers and produce known
+# false positives:
+#   - Intel MKL: lazy-init pools that "leak" by design
+#   - Intel TBB: lock-free atomics that ASAN can't track precisely
+#   - SVML / IMF / IRNG / INTLC: Intel compiler runtime libs
+#   - SYCL runtime + Level Zero: pre-built shared objects
+#
+# Format: one rule per line, prefixed with the rule kind.
+# Reference: https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer
+
+# --- LeakSanitizer (LSAN) ---
+leak:libmkl_intel_ilp64
+leak:libmkl_tbb_thread
+leak:libmkl_core
+leak:libmkl_sequential
+leak:libtbb
+leak:libtbbmalloc
+leak:libsvml
+leak:libirng
+leak:libintlc
+leak:libimf
+leak:libsycl
+leak:libze_loader
+leak:libdnnl
+
+# --- AddressSanitizer interceptor blind-spots in MKL kernels ---
+# MKL kernels read uninitialized prefetch padding by design (HW prefetch
+# eats the SEGV); ASAN flags it as use-of-uninitialized but it's benign.
+interceptor_via_lib:libmkl_intel_ilp64
+interceptor_via_lib:libmkl_tbb_thread
+interceptor_via_lib:libmkl_core
+
+# --- llama.cpp / ggml internals known to be safe under ASAN ---
+# Add entries here as Phase 1 smoke run reveals false-positive frames.
+# Example template:
+# leak:ggml_backend_cpu_init

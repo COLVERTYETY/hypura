@@ -67,7 +67,7 @@ use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
@@ -141,6 +141,15 @@ pub struct PrefetchState {
     pub selected_experts: Mutex<HashMap<u32, Vec<u32>>>,
     pub num_experts_used: u32,
     pub num_experts_total: u32,
+    /// E4.4: count of tokens in the most recently observed router
+    /// output (`ffn_moe_argsort` post-compute). Updated atomically by
+    /// `intercept_router_output`. Read by `eval_callback_expert_streaming`
+    /// to decide whether the next forward pass is a multi-token batch
+    /// (prefill) so the pre-router predict-load can be skipped.
+    /// Persists across forward passes; a decode call after prefill
+    /// will see the prefill value until the first MoE layer of the
+    /// decode call's router fires and updates it back to 1.
+    pub last_router_n_tokens: AtomicU32,
 
     // --- Neuron cache ---
 
@@ -178,6 +187,23 @@ pub struct PrefetchState {
     pub resident_ffn_size: usize,
     /// Per-resident-layer tensor: tensor_name → offset within resident buffer.
     pub resident_ffn_offsets: HashMap<String, usize>,
+
+    // --- E4.2 Mode 1/2: Resident MoE (expert tensors) ---
+
+    /// MoE layers whose expert tensors are permanently resident in
+    /// memory (not pool-managed). When this set covers all streamed
+    /// layers, the per-batch pool churn that bounded decode at ~1 tok/s
+    /// disappears — see phase8_logs/e4_prefill/STOCK_BASELINE.md for
+    /// the ceiling analysis.
+    pub resident_moe_layers: std::collections::HashSet<u32>,
+    /// Base pointer of the resident-MoE buffer. Allocated by
+    /// `activate_resident_moe`; freed on `Drop`.
+    pub resident_moe_base: *mut u8,
+    /// Total bytes of the resident-MoE buffer (for munmap on drop).
+    pub resident_moe_size: usize,
+    /// Per-fused-tensor offset within the resident-MoE buffer.
+    /// Key: fused tensor name (e.g. `blk.0.ffn_gate_exps.weight`).
+    pub resident_moe_offsets: HashMap<String, usize>,
 
     /// When true, record timestamped I/O events for post-hoc analysis.
     pub trace_enabled: AtomicBool,
@@ -1059,6 +1085,7 @@ impl PrefetchState {
             }
             hint
         };
+        let alloc_t0 = std::time::Instant::now();
         let (pool_base, pool_size, slot_offsets, evicted_layers) = {
             let mut pool = self.expert_pool.lock().unwrap();
             let pool = pool.as_mut().expect("pool not initialized");
@@ -1080,6 +1107,19 @@ impl PrefetchState {
             );
             (pool.pool_base, pool.pool_size, slot_offsets, evicted)
         };
+        let alloc_ms = alloc_t0.elapsed().as_secs_f64() * 1000.0;
+        if alloc_ms > 5.0 {
+            // Slot allocation took non-trivial time — most likely because
+            // allocate_layer_with_hint had to call drain_io().  This is the
+            // dominant source of the 60% CPU trough (findings.md §20.6).
+            // Fix: per-slot generation counters (audit R2).
+            tracing::debug!(
+                "load_experts_pooled L{}: slot alloc+eviction took {:.1} ms \
+                 (drain_io stall expected; audit R2 will scope it per-slot)",
+                layer_idx,
+                alloc_ms
+            );
+        }
         if !evicted_layers.is_empty() {
             let mut cache = self.neuron_cache.lock().unwrap();
             for el in &evicted_layers {
@@ -1215,9 +1255,20 @@ impl PrefetchState {
         }
 
         // Wait for I/O completion
+        let io_wait_t0 = std::time::Instant::now();
         let mut status = self.layer_status.lock().unwrap();
         while status.get(&layer_idx).copied() != Some(LayerStatus::Loaded) {
             status = self.layer_notify.wait(status).unwrap();
+        }
+        let io_wait_ms = io_wait_t0.elapsed().as_secs_f64() * 1000.0;
+        if io_wait_ms > 5.0 {
+            tracing::debug!(
+                "load_experts_pooled L{}: I/O wait {:.1} ms (pread stall; \
+                 alloc+evict was {:.1} ms)",
+                layer_idx,
+                io_wait_ms,
+                alloc_ms,
+            );
         }
     }
 
@@ -1683,6 +1734,262 @@ impl PrefetchState {
         Some((base, total_size, resident_layers, offsets))
     }
 
+    /// E4.2 Mode 1/2 — Activate MoE residency: allocate a non-evicting
+    /// buffer for as many MoE layers' expert tensors as fit within
+    /// `max_bytes`, load them from NVMe once, never evict. The
+    /// eval_callback short-circuits expert loading for any layer in
+    /// `resident_moe_layers` (rewrites tensor->data to the resident
+    /// buffer, no pool churn).
+    ///
+    /// Layer selection: lowest layer index first. Mixtral and similar
+    /// architectures have no strong reason to prefer high-index
+    /// layers; index-order makes the partial residency deterministic
+    /// and reproducible. A future iteration could pick the layers
+    /// with highest measured hit rate from `runtime_stats` instead.
+    ///
+    /// `max_bytes == 0` means "no cap, take everything" (Mode 1
+    /// semantics). Otherwise this is Mode 2 partial residency.
+    ///
+    /// Returns `Some((base, size, layers, offsets))` on success,
+    /// `None` when the model has no expert layouts (non-MoE), the
+    /// resident allocation fails, or no IoPool is available to load
+    /// data. Caller is responsible for moving the returned fields
+    /// into `PrefetchState.resident_moe_*` via the same unsafe Arc
+    /// cast pattern that `activate_resident_ffn` uses.
+    pub fn activate_resident_moe(
+        &self,
+    ) -> Option<(
+        *mut u8,
+        usize,
+        std::collections::HashSet<u32>,
+        HashMap<String, usize>,
+    )> {
+        self.activate_resident_moe_capped(0)
+    }
+
+    /// Partial-residency variant of [`Self::activate_resident_moe`]
+    /// constrained to at most `max_bytes` of resident allocation.
+    /// Selects layers in ascending layer-index order until adding the
+    /// next layer would exceed `max_bytes`. `max_bytes == 0` is
+    /// treated as "unlimited" (Mode 1 behaviour).
+    pub fn activate_resident_moe_capped(
+        &self,
+        max_bytes: usize,
+    ) -> Option<(
+        *mut u8,
+        usize,
+        std::collections::HashSet<u32>,
+        HashMap<String, usize>,
+    )> {
+        if self.expert_layouts.is_empty() {
+            return None;
+        }
+
+        // Collect layers in ascending index order so partial residency
+        // is deterministic.
+        let mut layer_indices: Vec<u32> = self.expert_layouts.keys().copied().collect();
+        layer_indices.sort();
+
+        // Compute total size + per-tensor offsets up to the budget.
+        let mut total_size: usize = 0;
+        let mut offsets: HashMap<String, usize> = HashMap::new();
+        let mut resident_layers = std::collections::HashSet::new();
+
+        'outer: for &layer_idx in &layer_indices {
+            let layouts = match self.expert_layouts.get(&layer_idx) {
+                Some(l) => l,
+                None => continue,
+            };
+            // Pre-compute this layer's contribution so we can stop
+            // BEFORE growing past the cap (we never want a half-loaded
+            // layer that mixes resident and streaming for its 3 fused
+            // tensors — the eval_callback short-circuit is per-layer).
+            let mut layer_added = 0usize;
+            for layout in layouts {
+                layer_added += layout.total_size;
+                // page-align between tensors
+                layer_added = (layer_added + 4095) & !4095;
+            }
+            if max_bytes > 0 && total_size + layer_added > max_bytes {
+                // Stop here; remaining layers stay streaming.
+                break 'outer;
+            }
+            for layout in layouts {
+                offsets.insert(layout.tensor_name.clone(), total_size);
+                total_size += layout.total_size;
+                total_size = (total_size + 4095) & !4095;
+            }
+            resident_layers.insert(layer_idx);
+        }
+
+        if total_size == 0 {
+            return None;
+        }
+
+        tracing::info!(
+            "Resident MoE: requesting {:.1} GB for {} layers ({} fused tensors)",
+            total_size as f64 / 1e9,
+            resident_layers.len(),
+            offsets.len(),
+        );
+
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                total_size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_ANON | libc::MAP_PRIVATE,
+                -1,
+                0,
+            )
+        };
+        if base == libc::MAP_FAILED {
+            tracing::warn!(
+                "Resident MoE allocation failed ({:.1} GB) — falling back to streaming",
+                total_size as f64 / 1e9,
+            );
+            return None;
+        }
+        let base = base as *mut u8;
+
+        // Load every expert of every streamed layer via the IoPool.
+        // Build region list: one task per fused tensor (preserves worker
+        // fan-out), all regions cover ALL 8 experts of that tensor.
+        let mut all_regions: Vec<Vec<(usize, usize, u64)>> = Vec::new();
+        for (_, layouts) in &self.expert_layouts {
+            for layout in layouts {
+                let base_off = match offsets.get(&layout.tensor_name) {
+                    Some(&o) => o,
+                    None => continue,
+                };
+                let mut regions = Vec::with_capacity(layout.num_experts as usize);
+                for eid in 0..layout.num_experts {
+                    let mapped_eid = layout
+                        .expert_permutation
+                        .as_ref()
+                        .and_then(|p| p.get(eid as usize).copied())
+                        .unwrap_or(eid);
+                    let pool_dest = base_off + (mapped_eid as usize) * layout.expert_stride;
+                    regions.push((
+                        pool_dest,
+                        layout.expert_stride,
+                        layout.expert_file_offset(eid),
+                    ));
+                }
+                if !regions.is_empty() {
+                    all_regions.push(regions);
+                }
+            }
+        }
+
+        if all_regions.is_empty() {
+            unsafe {
+                libc::munmap(base as *mut libc::c_void, total_size);
+            }
+            return None;
+        }
+
+        let load_start = Instant::now();
+        let sentinel_layer = self.num_layers + 2;
+        {
+            let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
+            status.insert(sentinel_layer, LayerStatus::Loading);
+        }
+
+        let completion = Arc::new(IoCompletion {
+            remaining: AtomicUsize::new(all_regions.len()),
+            layer_idx: sentinel_layer,
+            update_status: true,
+        });
+
+        {
+            let pool_lock = lock_or_recover(&self.io_pool, "PrefetchState.io_pool");
+            let pool = match pool_lock.as_ref() {
+                Some(p) if p.tx.is_some() => p,
+                _ => {
+                    tracing::warn!(
+                        "Resident MoE: IoPool not available — releasing buffer and falling back"
+                    );
+                    drop(pool_lock);
+                    unsafe {
+                        libc::munmap(base as *mut libc::c_void, total_size);
+                    }
+                    return None;
+                }
+            };
+            for regions in all_regions {
+                pool.submit(IoPoolTask {
+                    regions,
+                    base,
+                    base_limit: total_size,
+                    tag: "resident_moe",
+                    completion: completion.clone(),
+                    cache_marks: Vec::new(),
+                });
+            }
+        }
+
+        // Block until all tasks complete.
+        let mut status = lock_or_recover(&self.layer_status, "PrefetchState.layer_status");
+        while status.get(&sentinel_layer).copied() != Some(LayerStatus::Loaded) {
+            status = self
+                .layer_notify
+                .wait(status)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        status.remove(&sentinel_layer);
+        drop(status);
+
+        let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
+        let throughput_gbps = total_size as f64 / 1e9 / (load_ms / 1000.0);
+        tracing::info!(
+            "Resident MoE loaded: {:.1} GB in {:.1}s ({:.2} GB/s)",
+            total_size as f64 / 1e9,
+            load_ms / 1000.0,
+            throughput_gbps,
+        );
+
+        // Rewrite tensor->data for every fused tensor to point into the
+        // resident buffer. Subsequent eval_callback for these layers
+        // will see the data already in place and skip the streaming path.
+        for (name, &offset) in &offsets {
+            if let Some(&tensor_ptr) = self.fused_tensor_ptrs.get(name) {
+                if !tensor_ptr.is_null() {
+                    unsafe {
+                        (*tensor_ptr).data = base.add(offset) as *mut c_void;
+                    }
+                }
+            }
+        }
+
+        Some((base, total_size, resident_layers, offsets))
+    }
+
+    /// Rewrite tensor->data for a layer's fused MoE tensors back to the
+    /// resident MoE buffer. Called by eval_callback when the layer is
+    /// in `resident_moe_layers` — no pool slot allocation, no pread.
+    fn rewrite_resident_moe_ptrs(&self, layer_idx: u32) {
+        let layouts = match self.expert_layouts.get(&layer_idx) {
+            Some(l) => l,
+            None => return,
+        };
+        if self.resident_moe_base.is_null() {
+            return;
+        }
+        for layout in layouts {
+            if let Some(&offset) = self.resident_moe_offsets.get(&layout.tensor_name) {
+                if let Some(&tensor_ptr) = self.fused_tensor_ptrs.get(&layout.tensor_name) {
+                    if !tensor_ptr.is_null() {
+                        unsafe {
+                            (*tensor_ptr).data =
+                                self.resident_moe_base.add(offset) as *mut c_void;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Rewrite tensor->data for resident FFN layers to the permanent resident buffer.
     fn rewrite_resident_ffn_ptrs(&self, layer_idx: u32) {
         let layouts = match self.dense_ffn_layouts.get(&layer_idx) {
@@ -2079,6 +2386,15 @@ impl Drop for PrefetchState {
                 );
             }
         }
+        // E4.2: release resident MoE buffer
+        if !self.resident_moe_base.is_null() && self.resident_moe_size > 0 {
+            unsafe {
+                libc::munmap(
+                    self.resident_moe_base as *mut libc::c_void,
+                    self.resident_moe_size,
+                );
+            }
+        }
     }
 }
 
@@ -2148,9 +2464,27 @@ impl ExpertPool {
     /// Wait until every queued + in-flight IoPool task has completed.
     /// Called before eviction so pending pread cannot target a slot
     /// that is about to be reassigned.
+    ///
+    /// This is the primary cause of the 60% CPU trough observed in
+    /// bench-with-snapshot profiles: every pool-slot eviction blocks
+    /// the inference thread here until ALL in-flight preads finish,
+    /// even those targeting unrelated slots.  The proper fix (audit R2)
+    /// is per-slot generation counters: each IoPoolTask carries the
+    /// generation of its target slot; `drain_io` can then wait only for
+    /// tasks whose slot matches the one being evicted, letting other
+    /// workers continue.  Until R2 lands, this drains globally.
     fn drain_io(&self) {
         if let Some(ref in_flight) = self.io_in_flight {
+            let t0 = std::time::Instant::now();
             in_flight.wait_zero();
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if elapsed_ms > 1.0 {
+                tracing::debug!(
+                    "drain_io stall: {:.1} ms (audit R2: per-slot generation counters \
+                     would scope this wait to the evicted slot only)",
+                    elapsed_ms
+                );
+            }
         }
     }
 
@@ -2620,6 +2954,7 @@ impl HypuraBuftController {
             selected_experts: Mutex::new(HashMap::new()),
             num_experts_used,
             num_experts_total,
+            last_router_n_tokens: AtomicU32::new(0),
             neuron_cache: Mutex::new(NeuronCache::new(cache_capacity)),
             debug_logged_tensors: AtomicI32::new(0),
             co_activation: Mutex::new(co_activation),
@@ -2634,6 +2969,10 @@ impl HypuraBuftController {
             resident_ffn_base: std::ptr::null_mut(),
             resident_ffn_size: 0,
             resident_ffn_offsets: HashMap::new(),
+            resident_moe_layers: std::collections::HashSet::new(),
+            resident_moe_base: std::ptr::null_mut(),
+            resident_moe_size: 0,
+            resident_moe_offsets: HashMap::new(),
             trace_enabled: AtomicBool::new(false),
             trace: IoTrace::new(),
         })
@@ -3060,6 +3399,11 @@ pub extern "C" fn eval_callback(
                             if target < state.num_layers
                                 && state.nvme_layers.contains(&target)
                                 && state.expert_layouts.contains_key(&target)
+                                // E4.2: do not waste pool slots on a
+                                // layer whose data is permanently
+                                // resident — the rewrite_resident_moe_ptrs
+                                // path will handle it.
+                                && !state.resident_moe_layers.contains(&target)
                             {
                                 state.request_prefetch(PrefetchRequest::ExpertSlices {
                                     layer_idx: target,
@@ -3154,6 +3498,50 @@ fn eval_callback_expert_streaming(state: &PrefetchState, layer_idx: u32, ask: bo
         // Before computation: load selected experts for this MoE layer
         if !state.expert_layouts.contains_key(&layer_idx) {
             // Non-MoE layer within the model — data is GPU-resident, nothing to do
+            return true;
+        }
+
+        // E4.2 Mode 1: resident-MoE short-circuit. When this layer's
+        // expert tensors live permanently in `resident_moe_base`, we
+        // skip the entire pool allocation + pread dance and just
+        // rewrite the tensor->data pointer to the resident region.
+        // Per-token: zero I/O, zero pool churn, zero callback latency
+        // beyond the pointer rewrite. This is the main path for the
+        // 5x decode-gap closure documented in STOCK_BASELINE.md.
+        if state.resident_moe_layers.contains(&layer_idx) {
+            state.rewrite_resident_moe_ptrs(layer_idx);
+            return true;
+        }
+
+        // E4.4: when we recently saw a multi-token router output, the
+        // current forward pass is also a multi-token batch (prefill).
+        // In that case, the predict-load is wasted work — by the time
+        // the MoE compute actually runs, intercept_router_output will
+        // have updated `selected_experts[L]` with the UNION of this
+        // batch's routings (correctness fix), and a subsequent ask=true
+        // eval_callback on a post-router tensor will load the actual
+        // experts. Skipping the predict-load here avoids loading
+        // stale/wrong experts (from the previous batch's router) which
+        // gets re-loaded anyway after the router fires.
+        //
+        // Threshold of `> 1`: covers any multi-token batch. A more
+        // conservative threshold (e.g. 64) would re-enable predict-load
+        // on short-batch prompts where prediction has higher value;
+        // tunable via HYPURA_PREFILL_SKIP_THRESHOLD.
+        let last_n_tokens = state.last_router_n_tokens.load(Ordering::Relaxed);
+        let skip_threshold: u32 = std::env::var("HYPURA_PREFILL_SKIP_THRESHOLD")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(1);
+        let skip_predict = std::env::var("HYPURA_PREFILL_SKIP_PREDICT")
+            .map(|v| v == "on" || v == "1" || v == "true")
+            .unwrap_or(true) // default on after audit + correctness fix
+            && last_n_tokens > skip_threshold;
+        if skip_predict {
+            // Wait for the post-router ask=true callback (which will see
+            // the union via selected_experts[L] thanks to the E4
+            // correctness fix in intercept_router_output) to do the
+            // real load.
             return true;
         }
 
@@ -3373,13 +3761,25 @@ fn intercept_router_output(
     }
     let mut expert_ids = Vec::with_capacity(k * n_tokens);
 
-    // This callback runs after compute and feeds the next autoregressive step.
-    // When the current decode call processed multiple prompt tokens, carrying
-    // the full union of experts (across all tokens) into the next step causes
-    // heavy overfetch. For next-step prefetching, the latest token is the
-    // strongest predictor.
-    let token_start = if n_tokens > 1 { n_tokens - 1 } else { 0 };
-    for token in token_start..n_tokens {
+    // E4 correctness fix: when `n_tokens > 1` (prefill batch), capture the
+    // UNION of routed expert IDs across every token in the batch. The
+    // ggml MoE dispatch reads expert weights for the union; if we only
+    // saved the last token's top-K (the previous behaviour), the next
+    // `ask=true` eval_callback would load only that subset and the
+    // MoE compute would read stale bytes for unrouted-but-required
+    // positions in the pool slot.
+    //
+    // Side-effect: the saved set is wider than the last-token's top-K,
+    // which on next-forward-pass triggers a wider pre-router predict-load.
+    // For decode (n_tokens == 1) the union degenerates to the single
+    // token's top-K, so the historical behaviour is preserved exactly.
+    //
+    // The earlier "last token only" comment justified itself by "carrying
+    // the full union into the next step causes heavy overfetch" — that
+    // concern is about *prefetch lookahead*, not about *current-batch
+    // correctness*. Correctness wins.
+    // Full audit in phase8_logs/e4_prefill/CORRECTNESS_AUDIT.md.
+    for token in 0..n_tokens {
         let row_start = token * n_experts;
         for i in 0..k {
             let id = host_data[row_start + i];
@@ -3404,6 +3804,12 @@ fn intercept_router_output(
             .unwrap()
             .insert(layer_idx, expert_ids);
     }
+    // E4.4: record the batch size of this router output so the next
+    // forward pass's eval_callback can detect "we're in a prefill
+    // batch" and skip the wasted pre-router predict-load.
+    state
+        .last_router_n_tokens
+        .store(n_tokens as u32, Ordering::Relaxed);
 }
 
 fn parse_layer_from_name(name: &str) -> Option<u32> {

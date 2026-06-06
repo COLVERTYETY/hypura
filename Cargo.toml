@@ -19,6 +19,15 @@ inherits = "release"
 debug = "full"
 strip = false
 
+# Full Audit (Phase 1): same shape as release-debug — used together with
+# HYPURA_ASAN=1 at build time and the `scripts/asan-run.sh` wrapper at
+# run time. We don't pass -Z sanitizer=address to rustc here (that needs
+# nightly + -Zbuild-std). The Rust side stays clean; only the C/C++ side
+# (vendored llama.cpp + ggml + the local hypura_buft.c shim) gets ASAN.
+# See AUDIT.md §G for the runtime requirements.
+[profile.asan]
+inherits = "release-debug"
+
 [[bin]]
 name = "hypura"
 path = "src/main.rs"

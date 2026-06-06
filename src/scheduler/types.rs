@@ -296,6 +296,21 @@ impl MemoryBudget {
         self
     }
 
+    /// Update with resident-MoE buffer allocation.
+    ///
+    /// Accumulates into `resident_bytes` (additive, unlike `with_resident`
+    /// which assigns) so that pool + resident-MoE + resident-FFN bookkeeping
+    /// can be chained without one overwriting the other.  Call this after the
+    /// actual `activate_resident_moe_capped` allocation has been confirmed so
+    /// the final `available` figure is accurate and downstream code (KV reuse,
+    /// placement queries) cannot double-book the same memory.
+    pub fn with_resident_moe(mut self, resident_bytes: u64) -> Self {
+        self.resident_bytes += resident_bytes;
+        self.total_committed += resident_bytes;
+        self.available = self.total_ram.saturating_sub(self.total_committed);
+        self
+    }
+
     /// Compute dynamic pool slot count based on available memory.
     /// Returns a slot count clamped between `min_slots` and `max_slots`.
     ///

@@ -20,3 +20,6 @@
 .vscode/
 *.code-workspace
 scripts/nvme_iopool_sweep
+
+# Local agent / tooling config
+.opencode/

@@ -1,0 +1,254 @@
+{
+  "timestamp": "2026-05-15T21:31:06.756636748+00:00",
+  "model": {
+    "name": "mixtral",
+    "architecture": "llama",
+    "params": "46.7B",
+    "quant": "Q3K",
+    "size_gb": 20.997329711914062
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 265U",
+    "ram_gb": 30.774921417236328,
+    "gpu": "Intel(R) Graphics [0x7d41]",
+    "nvme_seq_gbps": 1.872082687
+  },
+  "placement": {
+    "gpu_gb": 0.9817047119140625,
+    "ram_gb": 0.0,
+    "nvme_gb": 20.015625
+  },
+  "config": {
+    "context": 4096,
+    "max_tokens": 128,
+    "prompt": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ",
+    "n_gpu_layers": 33
+  },
+  "baseline": null,
+  "hypura": {
+    "prompt_eval_ms": 311399.759189,
+    "prompt_tokens": 2054,
+    "tok_per_sec": 1.3915966252888257,
+    "tokens_generated": 128,
+    "wall_time_ms": 419943.17619499995,
+    "streaming": {
+      "nvme_bytes_read": 406644195328,
+      "nvme_preads": 8160,
+      "nvme_throughput_mbps_aggregate": 3457.2473189729026,
+      "nvme_pread_latency_us_mean": 13746,
+      "nvme_pread_latency_us_max": 391469,
+      "iopool_queue_depth_mean": 3.161764705882353,
+      "iopool_queue_depth_max": 51,
+      "pool_hit_rate": 0.12948317086628655,
+      "pool_admissions": 4236,
+      "pool_evictions": 1406,
+      "prefetch_lookahead_actual_mean": 1.0,
+      "prefetch_ops_issued": 0,
+      "prefetch_ops_wasted": 0,
+      "per_layer_hits_misses": {
+        "22": [
+          150,
+          1302
+        ],
+        "25": [
+          171,
+          1293
+        ],
+        "20": [
+          195,
+          1275
+        ],
+        "18": [
+          207,
+          1260
+        ],
+        "21": [
+          207,
+          1302
+        ],
+        "19": [
+          195,
+          1308
+        ],
+        "24": [
+          195,
+          1305
+        ],
+        "23": [
+          207,
+          1278
+        ],
+        "29": [
+          12,
+          24
+        ],
+        "31": [
+          12,
+          24
+        ],
+        "17": [
+          201,
+          1155
+        ],
+        "26": [
+          198,
+          1287
+        ],
+        "28": [
+          6,
+          24
+        ],
+        "27": [
+          144,
+          1338
+        ],
+        "30": [
+          12,
+          24
+        ]
+      }
+    },
+    "time_to_first_token_ms": 0.5576030000000001,
+    "tok_per_sec_steady": 1.449413430895291,
+    "warmup_tokens": 16,
+    "decode_token_ms": [
+      0.5576030000000001,
+      2743.3993889999997,
+      1008.621375,
+      948.42875,
+      1029.865516,
+      877.0424409999999,
+      968.980359,
+      842.768914,
+      731.864669,
+      772.852908,
+      715.141366,
+      655.1015639999999,
+      800.025022,
+      646.562364,
+      634.294768,
+      613.319378,
+      737.896109,
+      735.191758,
+      713.643379,
+      696.280615,
+      860.292902,
+      848.006186,
+      776.3249089999999,
+      713.819481,
+      719.618149,
+      708.6795470000001,
+      705.0235190000001,
+      711.035926,
+      715.2432359999999,
+      669.884893,
+      620.989514,
+      632.565518,
+      708.8054950000001,
+      691.336155,
+      645.206678,
+      653.132023,
+      675.424583,
+      657.658442,
+      654.824469,
+      691.6616009999999,
+      675.509316,
+      725.016415,
+      717.687605,
+      723.0816920000001,
+      729.642841,
+      726.231989,
+      724.24292,
+      674.1657250000001,
+      719.9498490000001,
+      643.6407509999999,
+      717.673202,
+      716.985813,
+      609.6438320000001,
+      685.192649,
+      719.342345,
+      719.8014579999999,
+      666.9918339999999,
+      723.40003,
+      691.306505,
+      689.60414,
+      674.354719,
+      663.088167,
+      659.611986,
+      711.745523,
+      713.058467,
+      623.3942770000001,
+      688.73176,
+      690.515675,
+      761.820649,
+      721.4976819999999,
+      692.0009110000001,
+      660.8879979999999,
+      695.754552,
+      648.292168,
+      604.145214,
+      650.531345,
+      643.4899330000001,
+      679.464038,
+      692.964592,
+      680.9765960000001,
+      647.429871,
+      616.969704,
+      671.559257,
+      659.278072,
+      652.862021,
+      670.437412,
+      653.489252,
+      687.892547,
+      661.762294,
+      647.156447,
+      727.062932,
+      701.0800310000001,
+      671.2574420000001,
+      677.922695,
+      662.50472,
+      713.9652520000001,
+      717.084077,
+      678.032734,
+      691.3778649999999,
+      696.38555,
+      717.0175439999999,
+      755.6715360000001,
+      644.397729,
+      618.894951,
+      736.462716,
+      649.757992,
+      693.3458139999999,
+      714.696768,
+      668.743868,
+      727.990086,
+      679.894101,
+      682.809397,
+      767.752459,
+      688.7759249999999,
+      707.273278,
+      678.2255809999999,
+      678.9187290000001,
+      685.3271090000001,
+      698.912096,
+      664.9780509999999,
+      661.8725009999999,
+      657.797308,
+      710.874544,
+      642.992063,
+      684.857878,
+      704.558384,
+      673.566671,
+      672.780939
+    ],
+    "prefill_batch_ms": [
+      67174.835144,
+      79935.040218,
+      79683.422471,
+      82959.30471699999,
+      1647.1548569999998
+    ],
+    "tok_per_sec_prefill_steady": 6.313851943166787
+  },
+  "speedup": null
+}

@@ -1,0 +1,7 @@
+error: unexpected argument '--model' found
+
+  tip: to pass '--model' as a value, use '-- --model'
+
+Usage: hypura run [OPTIONS] <MODEL>
+
+For more information, try '--help'.
